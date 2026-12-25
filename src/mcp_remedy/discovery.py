@@ -1,0 +1,185 @@
+"""Auto-discovery of MCP configuration files across AI coding clients."""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from .models import ClientConfig, ConfigFormat
+from .parsers import load_client_config
+
+
+@dataclass(frozen=True)
+class ClientDescriptor:
+    client_id: str
+    client_name: str
+    config_format: ConfigFormat
+
+
+CLIENT_REGISTRY: dict[str, ClientDescriptor] = {
+    "claude-desktop": ClientDescriptor(
+        "claude-desktop", "Claude Desktop", "json_mcp_servers"
+    ),
+    "claude-code": ClientDescriptor(
+        "claude-code", "Claude Code", "json_mcp_servers"
+    ),
+    "cursor": ClientDescriptor("cursor", "Cursor", "json_mcp_servers"),
+    "vscode": ClientDescriptor("vscode", "VS Code", "json_vscode_servers"),
+    "windsurf": ClientDescriptor("windsurf", "Windsurf", "json_mcp_servers"),
+    "codex": ClientDescriptor("codex", "Codex CLI", "toml_codex"),
+    "gemini-cli": ClientDescriptor(
+        "gemini-cli", "Gemini CLI", "json_mcp_servers"
+    ),
+    "antigravity": ClientDescriptor(
+        "antigravity", "Antigravity", "json_mcp_servers"
+    ),
+}
+
+
+def _default_global_paths(
+    platform: str | None = None,
+    home: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, list[Path]]:
+    plat = platform or sys.platform
+    user_home = home or Path.home()
+    env_map = env if env is not None else dict(os.environ)
+
+    appdata = Path(env_map.get("APPDATA", str(user_home / "AppData" / "Roaming")))
+    xdg_config = Path(env_map.get("XDG_CONFIG_HOME", str(user_home / ".config")))
+
+    if plat.startswith("win"):
+        claude_desktop = appdata / "Claude" / "claude_desktop_config.json"
+        vscode_global = appdata / "Code" / "User" / "mcp.json"
+    elif plat == "darwin":
+        app_support = user_home / "Library" / "Application Support"
+        claude_desktop = app_support / "Claude" / "claude_desktop_config.json"
+        vscode_global = app_support / "Code" / "User" / "mcp.json"
+    else:
+        claude_desktop = xdg_config / "Claude" / "claude_desktop_config.json"
+        vscode_global = xdg_config / "Code" / "User" / "mcp.json"
+
+    codex_home = Path(env_map.get("CODEX_HOME", str(user_home / ".codex")))
+
+    return {
+        "claude-desktop": [claude_desktop],
+        "claude-code": [user_home / ".claude.json"],
+        "cursor": [user_home / ".cursor" / "mcp.json"],
+        "vscode": [vscode_global],
+        "windsurf": [user_home / ".codeium" / "windsurf" / "mcp_config.json"],
+        "codex": [codex_home / "config.toml"],
+        "gemini-cli": [user_home / ".gemini" / "settings.json"],
+        "antigravity": [user_home / ".gemini" / "antigravity" / "mcp_config.json"],
+    }
+
+
+def _workspace_paths(workspace: Path) -> dict[str, list[Path]]:
+    return {
+        "claude-code": [workspace / ".mcp.json"],
+        "cursor": [workspace / ".cursor" / "mcp.json"],
+        "vscode": [workspace / ".vscode" / "mcp.json"],
+    }
+
+
+def get_primary_config_path(
+    client_id: str,
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[Path, ConfigFormat, str]:
+    """Return the primary global config path, format, and display name for a client."""
+    if client_id not in CLIENT_REGISTRY:
+        supported = ", ".join(sorted(CLIENT_REGISTRY.keys()))
+        raise ValueError(f"Unknown client '{client_id}'. Supported: {supported}")
+    desc = CLIENT_REGISTRY[client_id]
+    paths = _default_global_paths(platform=platform, home=home, env=env)[client_id]
+    return paths[0], desc.config_format, desc.client_name
+
+
+def infer_config_format(path: Path) -> ConfigFormat:
+    """Guess MCP config format from filename and extension."""
+    name = path.name.lower()
+    if path.suffix.lower() == ".toml":
+        return "toml_codex"
+    if ".vscode" in [p.lower() for p in path.parts] or (
+        name == "mcp.json" and "code" in [p.lower() for p in path.parts]
+    ):
+        return "json_vscode_servers"
+    return "json_mcp_servers"
+
+
+def discover_configs(
+    *,
+    clients: list[str] | None = None,
+    workspace: Path | None = None,
+    include_missing: bool = False,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> list[ClientConfig]:
+    """Discover and load MCP configs for requested (or all) AI clients."""
+    selected = clients if clients else list(CLIENT_REGISTRY.keys())
+    for cid in selected:
+        if cid not in CLIENT_REGISTRY:
+            supported = ", ".join(sorted(CLIENT_REGISTRY.keys()))
+            raise ValueError(f"Unknown client '{cid}'. Supported: {supported}")
+
+    global_map = _default_global_paths(platform=platform, home=home, env=env)
+    ws_map = _workspace_paths(workspace.resolve()) if workspace else {}
+
+    results: list[ClientConfig] = []
+    seen_paths: set[str] = set()
+
+    def _add(
+        cid: str, path: Path, scope: Literal["global", "workspace"]
+    ) -> None:
+        key = f"{cid}:{os.path.normcase(str(path))}"
+        if key in seen_paths:
+            return
+        seen_paths.add(key)
+        exists = path.is_file()
+        if not exists and not include_missing:
+            return
+        desc = CLIENT_REGISTRY[cid]
+        cfg = ClientConfig(
+            client_id=cid,
+            client_name=desc.client_name,
+            path=path,
+            config_format=desc.config_format,
+            scope=scope,
+            exists=exists,
+        )
+        if exists:
+            load_client_config(cfg)
+        results.append(cfg)
+
+    for cid in selected:
+        for p in global_map.get(cid, []):
+            _add(cid, p, "global")
+        for p in ws_map.get(cid, []):
+            _add(cid, p, "workspace")
+
+    return results
+
+
+def load_custom_config(path: Path, client_id: str = "custom") -> ClientConfig:
+    """Load an arbitrary MCP config file specified via --file."""
+    resolved = path.expanduser()
+    fmt = infer_config_format(resolved)
+    cfg = ClientConfig(
+        client_id=client_id,
+        client_name="Custom Config",
+        path=resolved,
+        config_format=fmt,
+        scope="custom",
+        exists=resolved.is_file(),
+    )
+    if cfg.exists:
+        load_client_config(cfg)
+    else:
+        cfg.parse_error = f"File not found: {resolved}"
+    return cfg

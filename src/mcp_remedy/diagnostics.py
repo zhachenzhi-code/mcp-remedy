@@ -1,0 +1,376 @@
+"""Static diagnostic rules for MCP server configurations."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlparse
+
+from .models import ClientConfig, DiagnosticIssue, ServerSpec
+
+WINDOWS_BATCH_RUNNERS = {"npx", "npm", "pnpm", "pnpx", "yarn", "bunx"}
+
+SECRET_KEY_PATTERNS = re.compile(
+    r"(API_KEY|TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY|AUTH)",
+    re.IGNORECASE,
+)
+
+SECRET_VALUE_PATTERNS = [
+    re.compile(r"^sk-[A-Za-z0-9_-]{16,}$"),
+    re.compile(r"^gh[pousr]_[A-Za-z0-9]{20,}$"),
+    re.compile(r"^github_pat_[A-Za-z0-9_]{20,}$"),
+    re.compile(r"^xox[baprs]-[A-Za-z0-9-]{16,}$"),
+    re.compile(r"^AIza[0-9A-Za-z_-]{25,}$"),
+    re.compile(r"^Bearer\s+\S{16,}$", re.IGNORECASE),
+]
+
+PLACEHOLDER_PATTERNS = re.compile(
+    r"^(\$\{?.+\}?|<.+>|YOUR[_-].+|REPLACE[_-].+|TODO|xxx+|changeme)$",
+    re.IGNORECASE,
+)
+
+
+def is_windowsapps_stub(path_str: str | None) -> bool:
+    """Return True if a resolved executable path points to a WindowsApps alias stub."""
+    if not path_str:
+        return False
+    normalized = path_str.replace("/", "\\").lower()
+    return "\\microsoft\\windowsapps\\" in normalized
+
+
+def find_real_python(
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> str | None:
+    """Locate a real non-WindowsApps Python interpreter if available."""
+    plat = platform or sys.platform
+    user_home = home or Path.home()
+
+    # Prefer uv-managed Pythons on Windows if present
+    if plat.startswith("win"):
+        uv_py_dir = user_home / "AppData" / "Roaming" / "uv" / "python"
+        if uv_py_dir.is_dir():
+            candidates = sorted(
+                uv_py_dir.glob("cpython-*/python.exe"), reverse=True
+            )
+            for cand in candidates:
+                if cand.is_file():
+                    return str(cand)
+
+    # Check current interpreter if it is not a WindowsApps stub
+    if sys.executable and not is_windowsapps_stub(sys.executable):
+        if Path(sys.executable).is_file():
+            return sys.executable
+
+    for name in ("python3", "python"):
+        found = which_fn(name)
+        if found and not is_windowsapps_stub(found):
+            return found
+
+    return None
+
+
+def _looks_like_plaintext_secret(key: str, value: str) -> bool:
+    val = value.strip()
+    if len(val) < 12:
+        return False
+    if PLACEHOLDER_PATTERNS.match(val):
+        return False
+    for pattern in SECRET_VALUE_PATTERNS:
+        if pattern.match(val):
+            return True
+    if SECRET_KEY_PATTERNS.search(key) and len(val) >= 16 and not val.startswith("$"):
+        return True
+    return False
+
+
+def _is_cmd_wrapped(command: str, args: list[str]) -> bool:
+    cmd_base = Path(command).name.lower()
+    return cmd_base in ("cmd", "cmd.exe") and any(
+        a.lower() == "/c" for a in args[:2]
+    )
+
+
+def _resolve_command(
+    command: str,
+    *,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> str | None:
+    cmd = command.strip()
+    if not cmd:
+        return None
+    expanded = os.path.expandvars(os.path.expanduser(cmd))
+    p = Path(expanded)
+    if p.is_absolute() or os.sep in cmd or "/" in cmd:
+        return str(p) if p.is_file() else None
+    return which_fn(cmd)
+
+
+def diagnose_server(
+    cfg: ClientConfig,
+    spec: ServerSpec,
+    *,
+    platform: str | None = None,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> list[DiagnosticIssue]:
+    """Run static diagnostics against a single ServerSpec."""
+    plat = platform or sys.platform
+    is_win = plat.startswith("win")
+    issues: list[DiagnosticIssue] = []
+    path_str = str(cfg.path)
+
+    if "_invalid" in spec.raw:
+        issues.append(
+            DiagnosticIssue(
+                code="MCP002",
+                severity="error",
+                message="Server entry must be an object/table.",
+                client_id=cfg.client_id,
+                path=path_str,
+                server_name=spec.name,
+                suggestion="Replace the entry with a valid server object containing 'command' or 'url'.",
+            )
+        )
+        return issues
+
+    if spec.disabled:
+        issues.append(
+            DiagnosticIssue(
+                code="MCP010",
+                severity="info",
+                message="Server is currently disabled.",
+                client_id=cfg.client_id,
+                path=path_str,
+                server_name=spec.name,
+            )
+        )
+
+    if spec.transport == "unknown":
+        issues.append(
+            DiagnosticIssue(
+                code="MCP003",
+                severity="error",
+                message="Server has neither 'command' (stdio) nor 'url' (HTTP/SSE).",
+                client_id=cfg.client_id,
+                path=path_str,
+                server_name=spec.name,
+                suggestion="Add a 'command' for stdio transport or a 'url' for HTTP/SSE transport.",
+            )
+        )
+        return issues
+
+    # Stdio diagnostics
+    if spec.transport == "stdio":
+        if not spec.command or not spec.command.strip():
+            issues.append(
+                DiagnosticIssue(
+                    code="MCP004",
+                    severity="error",
+                    message="Stdio server has an empty 'command'.",
+                    client_id=cfg.client_id,
+                    path=path_str,
+                    server_name=spec.name,
+                )
+            )
+        else:
+            raw_cmd = spec.command
+            if raw_cmd != raw_cmd.strip():
+                issues.append(
+                    DiagnosticIssue(
+                        code="MCP011",
+                        severity="warning",
+                        message=f"Command has leading/trailing whitespace: {raw_cmd!r}.",
+                        client_id=cfg.client_id,
+                        path=path_str,
+                        server_name=spec.name,
+                        suggestion="Trim whitespace around the command string.",
+                        fixable=True,
+                    )
+                )
+
+            cmd_clean = raw_cmd.strip()
+            cmd_base = Path(cmd_clean).stem.lower()
+
+            # Windows npx/pnpm/bunx without cmd /c wrapper
+            if (
+                is_win
+                and cmd_base in WINDOWS_BATCH_RUNNERS
+                and not _is_cmd_wrapped(cmd_clean, spec.args)
+            ):
+                issues.append(
+                    DiagnosticIssue(
+                        code="WIN001",
+                        severity="warning",
+                        message=(
+                            f"Windows desktop clients often fail to spawn '{cmd_clean}' "
+                            "directly because it is a .cmd batch shim."
+                        ),
+                        client_id=cfg.client_id,
+                        path=path_str,
+                        server_name=spec.name,
+                        suggestion=f'Wrap with command="cmd" and args=["/c", "{cmd_clean}", ...], or run `mcp-remedy fix`.',
+                        fixable=True,
+                    )
+                )
+
+            resolved = _resolve_command(cmd_clean, which_fn=which_fn)
+            if resolved is None:
+                issues.append(
+                    DiagnosticIssue(
+                        code="MCP005",
+                        severity="error",
+                        message=f"Command '{cmd_clean}' was not found on PATH or at the specified path.",
+                        client_id=cfg.client_id,
+                        path=path_str,
+                        server_name=spec.name,
+                        suggestion="Install the binary, add it to PATH, or specify its absolute executable path.",
+                    )
+                )
+            else:
+                if is_win and is_windowsapps_stub(resolved) and cmd_base.startswith("python"):
+                    issues.append(
+                        DiagnosticIssue(
+                            code="WIN002",
+                            severity="error",
+                            message=(
+                                f"'{cmd_clean}' resolves to Microsoft Store alias stub ({resolved}), "
+                                "which often fails with OS error 1920 or opens the Store."
+                            ),
+                            client_id=cfg.client_id,
+                            path=path_str,
+                            server_name=spec.name,
+                            suggestion="Point 'command' to a real Python executable (e.g. from uv or python.org), or run `mcp-remedy fix`.",
+                            fixable=True,
+                        )
+                    )
+
+            # Check non-ASCII or suspicious paths in command/args/cwd
+            path_candidates = [cmd_clean, *spec.args]
+            if spec.cwd:
+                path_candidates.append(spec.cwd)
+            if is_win and any(not p.isascii() for p in path_candidates):
+                issues.append(
+                    DiagnosticIssue(
+                        code="WIN003",
+                        severity="info",
+                        message="Command or arguments contain non-ASCII characters; ensure UTF-8 encoding (PYTHONUTF8=1 / chcp 65001) if startup fails.",
+                        client_id=cfg.client_id,
+                        path=path_str,
+                        server_name=spec.name,
+                    )
+                )
+
+        if spec.cwd:
+            cwd_path = Path(os.path.expandvars(os.path.expanduser(spec.cwd)))
+            if not cwd_path.is_dir():
+                issues.append(
+                    DiagnosticIssue(
+                        code="MCP006",
+                        severity="error",
+                        message=f"Working directory 'cwd' does not exist: {spec.cwd}",
+                        client_id=cfg.client_id,
+                        path=path_str,
+                        server_name=spec.name,
+                        suggestion="Create the directory or update 'cwd' to a valid path.",
+                    )
+                )
+
+    # HTTP / SSE diagnostics
+    if spec.transport in ("http", "sse"):
+        url = (spec.url or "").strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            issues.append(
+                DiagnosticIssue(
+                    code="MCP007",
+                    severity="error",
+                    message=f"Invalid MCP server URL: {spec.url!r}",
+                    client_id=cfg.client_id,
+                    path=path_str,
+                    server_name=spec.name,
+                    suggestion="Provide a valid http:// or https:// URL.",
+                )
+            )
+        elif spec.url and spec.url != url:
+            issues.append(
+                DiagnosticIssue(
+                    code="MCP012",
+                    severity="warning",
+                    message=f"URL has leading/trailing whitespace: {spec.url!r}.",
+                    client_id=cfg.client_id,
+                    path=path_str,
+                    server_name=spec.name,
+                    suggestion="Trim whitespace around the URL.",
+                    fixable=True,
+                )
+            )
+
+    # Secret hygiene checks across env and headers
+    for env_key, env_val in spec.env.items():
+        if _looks_like_plaintext_secret(env_key, env_val):
+            issues.append(
+                DiagnosticIssue(
+                    code="SEC001",
+                    severity="warning",
+                    message=f"Environment variable '{env_key}' appears to contain a hardcoded secret.",
+                    client_id=cfg.client_id,
+                    path=path_str,
+                    server_name=spec.name,
+                    suggestion="Avoid committing this file to git; use OS env vars or client secret references where supported.",
+                )
+            )
+
+    for hdr_key, hdr_val in spec.headers.items():
+        if _looks_like_plaintext_secret(hdr_key, hdr_val):
+            issues.append(
+                DiagnosticIssue(
+                    code="SEC002",
+                    severity="warning",
+                    message=f"HTTP header '{hdr_key}' appears to contain a hardcoded token/secret.",
+                    client_id=cfg.client_id,
+                    path=path_str,
+                    server_name=spec.name,
+                    suggestion="Keep this config file out of version control or inject credentials via environment variables.",
+                )
+            )
+
+    return issues
+
+
+def diagnose_config(
+    cfg: ClientConfig,
+    *,
+    platform: str | None = None,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> list[DiagnosticIssue]:
+    """Run static diagnostics on an entire ClientConfig."""
+    issues: list[DiagnosticIssue] = []
+    if cfg.parse_error:
+        is_perm = cfg.parse_error.startswith("Permission denied")
+        issues.append(
+            DiagnosticIssue(
+                code="MCP000" if is_perm else "MCP001",
+                severity="error",
+                message=cfg.parse_error,
+                client_id=cfg.client_id,
+                path=str(cfg.path),
+                suggestion=(
+                    "Check file permissions or run outside a restricted sandbox."
+                    if is_perm
+                    else "Fix syntax errors (missing commas, unmatched quotes, or invalid TOML)."
+                ),
+            )
+        )
+        return issues
+
+    for spec in cfg.servers.values():
+        issues.extend(
+            diagnose_server(cfg, spec, platform=platform, which_fn=which_fn)
+        )
+    return issues

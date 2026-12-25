@@ -1,0 +1,145 @@
+"""Safe auto-remediation engine for common MCP configuration issues."""
+
+from __future__ import annotations
+
+import copy
+import shutil
+import sys
+from pathlib import Path
+from typing import Callable
+
+from .diagnostics import (
+    WINDOWS_BATCH_RUNNERS,
+    _is_cmd_wrapped,
+    _resolve_command,
+    find_real_python,
+    is_windowsapps_stub,
+)
+from .models import ClientConfig, FixAction, ServerSpec
+from .parsers import save_servers_to_config
+
+
+def plan_fixes(
+    cfg: ClientConfig,
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> tuple[dict[str, ServerSpec], list[FixAction]]:
+    """Compute safe fixes for a ClientConfig without writing to disk."""
+    plat = platform or sys.platform
+    is_win = plat.startswith("win")
+    updated_servers: dict[str, ServerSpec] = {}
+    actions: list[FixAction] = []
+
+    if cfg.parse_error:
+        return updated_servers, actions
+
+    for name, orig in cfg.servers.items():
+        spec = copy.deepcopy(orig)
+
+        # 1. Trim whitespace around command
+        if spec.command is not None and spec.command != spec.command.strip():
+            before = spec.command
+            spec.command = spec.command.strip()
+            actions.append(
+                FixAction(
+                    code="MCP011",
+                    client_id=cfg.client_id,
+                    path=str(cfg.path),
+                    server_name=name,
+                    description="Trim leading/trailing whitespace from command",
+                    before=before,
+                    after=spec.command,
+                )
+            )
+
+        # 2. Trim whitespace around URL
+        if spec.url is not None and spec.url != spec.url.strip():
+            before = spec.url
+            spec.url = spec.url.strip()
+            actions.append(
+                FixAction(
+                    code="MCP012",
+                    client_id=cfg.client_id,
+                    path=str(cfg.path),
+                    server_name=name,
+                    description="Trim leading/trailing whitespace from url",
+                    before=before,
+                    after=spec.url,
+                )
+            )
+
+        if spec.transport == "stdio" and spec.command:
+            cmd_base = Path(spec.command).stem.lower()
+
+            # 3. Wrap Windows batch runners with cmd /c
+            if (
+                is_win
+                and cmd_base in WINDOWS_BATCH_RUNNERS
+                and not _is_cmd_wrapped(spec.command, spec.args)
+            ):
+                before_val = {"command": spec.command, "args": list(spec.args)}
+                spec.args = ["/c", spec.command, *spec.args]
+                spec.command = "cmd"
+                after_val = {"command": spec.command, "args": list(spec.args)}
+                actions.append(
+                    FixAction(
+                        code="WIN001",
+                        client_id=cfg.client_id,
+                        path=str(cfg.path),
+                        server_name=name,
+                        description=f"Wrap Windows batch runner '{before_val['command']}' with 'cmd /c'",
+                        before=before_val,
+                        after=after_val,
+                    )
+                )
+
+            # 4. Replace WindowsApps Python alias stub with a real Python executable
+            elif is_win and cmd_base.startswith("python"):
+                resolved = _resolve_command(spec.command, which_fn=which_fn)
+                if is_windowsapps_stub(resolved):
+                    real_py = find_real_python(
+                        platform=plat, home=home, which_fn=which_fn
+                    )
+                    if real_py:
+                        before = spec.command
+                        spec.command = real_py
+                        actions.append(
+                            FixAction(
+                                code="WIN002",
+                                client_id=cfg.client_id,
+                                path=str(cfg.path),
+                                server_name=name,
+                                description="Replace WindowsApps Python stub with a real Python interpreter",
+                                before=before,
+                                after=real_py,
+                            )
+                        )
+
+        updated_servers[name] = spec
+
+    return updated_servers, actions
+
+
+def apply_fixes(
+    cfg: ClientConfig,
+    *,
+    dry_run: bool = False,
+    backup: bool = True,
+    platform: str | None = None,
+    home: Path | None = None,
+    which_fn: Callable[[str], str | None] = shutil.which,
+) -> tuple[list[FixAction], Path | None]:
+    """Plan and optionally apply safe fixes to a ClientConfig."""
+    updated, actions = plan_fixes(
+        cfg, platform=platform, home=home, which_fn=which_fn
+    )
+    if not actions or dry_run:
+        return actions, None
+
+    backup_path = save_servers_to_config(
+        cfg.path, cfg.config_format, updated, backup=backup
+    )
+    cfg.servers = updated
+    return actions, backup_path
