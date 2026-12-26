@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .diagnostics import diagnose_config
+from .backup import list_backups, restore_backup
+from .diagnostics import diagnose_config, diagnose_drift
 from .discovery import (
     CLIENT_REGISTRY,
     discover_configs,
@@ -20,8 +21,18 @@ from .fixer import apply_fixes
 from .handshake import probe_server
 from .models import ClientConfig, DiagnosticIssue, FixAction, HandshakeResult
 from .parsers import load_client_config
+from .report import write_report
 from .sync import execute_sync
-from .ui import Theme, format_check, format_fixes, format_scan, format_sync
+from .tokens import audit_probes
+from .ui import (
+    Theme,
+    format_audit,
+    format_backups,
+    format_check,
+    format_fixes,
+    format_scan,
+    format_sync,
+)
 
 
 def _safe_print(text: str) -> None:
@@ -79,10 +90,20 @@ def _cmd_check(args: argparse.Namespace, theme: Theme) -> int:
                     probe_server(cfg.client_id, spec, timeout=args.timeout)
                 )
 
+    if len(configs) > 1:
+        issues.extend(diagnose_drift(configs))
+
     if args.server:
         issues = [
             i for i in issues if i.server_name is None or i.server_name == args.server
         ]
+
+    audit_report = audit_probes(probes) if probes else None
+    report_written: Path | None = None
+    if getattr(args, "report", None):
+        report_written = write_report(
+            Path(args.report), configs, issues, probes, audit=audit_report
+        )
 
     err_count = sum(1 for i in issues if i.severity == "error") + sum(
         1 for p in probes if not p.ok
@@ -94,6 +115,8 @@ def _cmd_check(args: argparse.Namespace, theme: Theme) -> int:
             "configs": [c.to_dict() for c in configs],
             "issues": [i.to_dict() for i in issues],
             "probes": [p.to_dict() for p in probes],
+            "audit": audit_report.to_dict() if audit_report else None,
+            "report_path": str(report_written) if report_written else None,
             "summary": {
                 "errors": err_count,
                 "warnings": warn_count,
@@ -102,11 +125,147 @@ def _cmd_check(args: argparse.Namespace, theme: Theme) -> int:
         _safe_print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         _safe_print(format_check(configs, issues, probes, theme))
+        if report_written:
+            _safe_print(f"\nRedacted report written to: {report_written}")
 
     if err_count > 0:
         return 1
     if args.strict and warn_count > 0:
         return 1
+    return 0
+
+
+def _cmd_audit(args: argparse.Namespace, theme: Theme) -> int:
+    configs = _resolve_targets(args)
+    if args.file and not configs[0].exists:
+        _safe_print(f"Error: file not found: {args.file}")
+        return 2
+
+    probes: list[HandshakeResult] = []
+    for cfg in configs:
+        if cfg.parse_error:
+            continue
+        for spec in cfg.servers.values():
+            if spec.disabled:
+                continue
+            if args.server and spec.name != args.server:
+                continue
+            probes.append(probe_server(cfg.client_id, spec, timeout=args.timeout))
+
+    report = audit_probes(
+        probes,
+        budget=args.budget,
+        heavy_tool_threshold=args.heavy_threshold,
+    )
+
+    if args.json:
+        _safe_print(
+            json.dumps(
+                {
+                    "audit": report.to_dict(),
+                    "failed_probes": [p.to_dict() for p in probes if not p.ok],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        _safe_print(format_audit(report, theme))
+        failed = [p for p in probes if not p.ok]
+        if failed:
+            _safe_print("")
+            for fp in failed:
+                _safe_print(
+                    f"  {theme.red('[FAIL]')} {fp.client_id}/{fp.server_name}: {fp.error}"
+                )
+
+    if args.strict and (
+        report.total_tokens > report.budget or bool(report.duplicate_tools)
+    ):
+        return 1
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace, theme: Theme) -> int:
+    configs = _resolve_targets(args)
+    if args.file and not configs[0].exists and not list_backups(configs):
+        _safe_print(f"Error: file not found and no backups beside: {args.file}")
+        return 2
+
+    entries = list_backups(configs)
+    if args.list or (not args.backup and not args.client and not args.file):
+        if args.json:
+            _safe_print(
+                json.dumps(
+                    {"backups": [e.to_dict() for e in entries]},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            _safe_print(format_backups(entries, theme))
+        return 0
+
+    selected = None
+    if args.backup:
+        bp = Path(args.backup).expanduser()
+        for entry in entries:
+            if entry.backup_path.resolve() == bp.resolve():
+                selected = entry
+                break
+        if selected is None:
+            if not bp.is_file():
+                _safe_print(f"Error: backup file not found: {bp}")
+                return 2
+            if not configs:
+                _safe_print("Error: specify --client or --file as restore target.")
+                return 2
+            from .models import BackupEntry
+
+            selected = BackupEntry(
+                backup_path=bp,
+                original_path=configs[0].path,
+                client_id=configs[0].client_id,
+                modified_at="",
+                size_bytes=bp.stat().st_size,
+            )
+    else:
+        if not entries:
+            _safe_print("No backups found for the specified target.")
+            return 2
+        idx = args.index - 1
+        if idx < 0 or idx >= len(entries):
+            _safe_print(
+                f"Error: backup index {args.index} out of range (1..{len(entries)})."
+            )
+            return 2
+        selected = entries[idx]
+
+    pre_snapshot = restore_backup(
+        selected,
+        dry_run=args.dry_run,
+        snapshot_current=not args.no_snapshot,
+    )
+
+    if args.json:
+        _safe_print(
+            json.dumps(
+                {
+                    "dry_run": args.dry_run,
+                    "restored_from": str(selected.backup_path),
+                    "target": str(selected.original_path),
+                    "pre_restore_snapshot": str(pre_snapshot) if pre_snapshot else None,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        verb = "Would restore" if args.dry_run else "Restored"
+        _safe_print(f"{verb}: {selected.original_path}")
+        _safe_print(f"  from: {selected.backup_path}")
+        if pre_snapshot:
+            _safe_print(f"  pre-restore snapshot: {pre_snapshot}")
     return 0
 
 
@@ -286,7 +445,83 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="Exit with code 1 when warnings are present.",
         )
+        p_check.add_argument(
+            "--report",
+            help="Export a redacted diagnostic report (.md or .html).",
+        )
         p_check.add_argument("--json", action="store_true", help="Output JSON.")
+
+    # audit
+    p_audit = sub.add_parser(
+        "audit",
+        help="Audit MCP tool schema token usage, bloat, and duplicate tool names.",
+    )
+    p_audit.add_argument(
+        "--client", choices=client_choices, help="Audit a specific AI client."
+    )
+    p_audit.add_argument(
+        "--workspace", help="Also audit workspace-level MCP configs."
+    )
+    p_audit.add_argument("--file", help="Audit a specific config file.")
+    p_audit.add_argument("--server", help="Filter to a single server name.")
+    p_audit.add_argument(
+        "--timeout",
+        type=float,
+        default=8.0,
+        help="Timeout in seconds for each live probe (default: 8.0).",
+    )
+    p_audit.add_argument(
+        "--budget",
+        type=int,
+        default=12000,
+        help="Target context token budget for MCP tools (default: 12000).",
+    )
+    p_audit.add_argument(
+        "--heavy-threshold",
+        type=int,
+        default=400,
+        help="Flag individual tools above this estimated token count (default: 400).",
+    )
+    p_audit.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with code 1 if token budget is exceeded or duplicate tools exist.",
+    )
+    p_audit.add_argument("--json", action="store_true", help="Output JSON.")
+
+    # restore
+    p_restore = sub.add_parser(
+        "restore",
+        help="List or restore timestamped .bak config backups created by fix/sync.",
+    )
+    p_restore.add_argument(
+        "--list", action="store_true", help="List available backups."
+    )
+    p_restore.add_argument(
+        "--client", choices=client_choices, help="Client config to restore."
+    )
+    p_restore.add_argument(
+        "--workspace", help="Include workspace-level configs when listing backups."
+    )
+    p_restore.add_argument("--file", help="Specific config file to restore.")
+    p_restore.add_argument(
+        "--index",
+        type=int,
+        default=1,
+        help="1-based backup index from --list (default: 1 = most recent).",
+    )
+    p_restore.add_argument(
+        "--backup", help="Explicit path to a .bak file to restore from."
+    )
+    p_restore.add_argument(
+        "--dry-run", action="store_true", help="Preview restore without writing."
+    )
+    p_restore.add_argument(
+        "--no-snapshot",
+        action="store_true",
+        help="Skip creating a pre-restore safety snapshot of the current file.",
+    )
+    p_restore.add_argument("--json", action="store_true", help="Output JSON.")
 
     # fix
     p_fix = sub.add_parser("fix", help="Auto-fix safe MCP config issues with backup.")
@@ -355,10 +590,14 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_scan(args, theme)
         if args.command in ("check", "doctor"):
             return _cmd_check(args, theme)
+        if args.command == "audit":
+            return _cmd_audit(args, theme)
         if args.command == "fix":
             return _cmd_fix(args, theme)
         if args.command == "sync":
             return _cmd_sync(args, theme)
+        if args.command == "restore":
+            return _cmd_restore(args, theme)
     except ValueError as exc:
         _safe_print(f"Error: {exc}")
         return 2

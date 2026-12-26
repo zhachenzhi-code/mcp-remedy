@@ -8,7 +8,50 @@ from typing import Any, Literal
 
 Severity = Literal["error", "warning", "info"]
 Transport = Literal["stdio", "http", "sse", "unknown"]
-ConfigFormat = Literal["json_mcp_servers", "json_vscode_servers", "toml_codex"]
+ConfigFormat = Literal[
+    "json_mcp_servers",
+    "json_vscode_servers",
+    "toml_codex",
+    "json_zed_context_servers",
+    "json_continue_mcp",
+]
+
+
+@dataclass
+class ToolSchema:
+    """Metadata and estimated token footprint of a single MCP tool."""
+
+    name: str
+    description: str = ""
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    estimated_tokens: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "estimated_tokens": self.estimated_tokens,
+        }
+
+
+@dataclass
+class BackupEntry:
+    """Represents a timestamped backup file created by mcp-remedy."""
+
+    backup_path: Path
+    original_path: Path
+    client_id: str
+    modified_at: str
+    size_bytes: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "backup_path": str(self.backup_path),
+            "original_path": str(self.original_path),
+            "client_id": self.client_id,
+            "modified_at": self.modified_at,
+            "size_bytes": self.size_bytes,
+        }
 
 
 @dataclass
@@ -98,11 +141,15 @@ class HandshakeResult:
     server_version: str | None = None
     tool_count: int | None = None
     tool_names: list[str] = field(default_factory=list)
+    tools: list[ToolSchema] = field(default_factory=list)
+    estimated_tokens: int = 0
     error: str | None = None
     stderr: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["tools"] = [t.to_dict() for t in self.tools]
+        return data
 
 
 @dataclass

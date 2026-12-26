@@ -88,38 +88,48 @@ def _parse_server_entry(name: str, entry: Any) -> ServerSpec:
     if not isinstance(entry, dict):
         return ServerSpec(name=name, transport="unknown", raw={"_invalid": entry})
 
-    transport = _infer_transport(entry)
-    command = entry.get("command")
+    # Normalize Zed's nested command object: {"command": {"path": "...", "args": [...], "env": {...}}}
+    normalized = dict(entry)
+    if isinstance(entry.get("command"), dict):
+        cmd_obj = entry["command"]
+        normalized["command"] = cmd_obj.get("path") or cmd_obj.get("command")
+        if "args" in cmd_obj and "args" not in normalized:
+            normalized["args"] = cmd_obj["args"]
+        if "env" in cmd_obj and "env" not in normalized:
+            normalized["env"] = cmd_obj["env"]
+
+    transport = _infer_transport(normalized)
+    command = normalized.get("command")
     if command is not None:
         command = str(command)
 
-    raw_args = entry.get("args", [])
+    raw_args = normalized.get("args", [])
     args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
 
-    raw_env = entry.get("env", {})
+    raw_env = normalized.get("env", {})
     env = (
         {str(k): str(v) for k, v in raw_env.items()}
         if isinstance(raw_env, dict)
         else {}
     )
 
-    url = entry.get("url") or entry.get("serverUrl") or entry.get("httpUrl")
+    url = normalized.get("url") or normalized.get("serverUrl") or normalized.get("httpUrl")
     if url is not None:
         url = str(url)
 
-    raw_headers = entry.get("headers") or entry.get("http_headers") or {}
+    raw_headers = normalized.get("headers") or normalized.get("http_headers") or {}
     headers = (
         {str(k): str(v) for k, v in raw_headers.items()}
         if isinstance(raw_headers, dict)
         else {}
     )
 
-    cwd = entry.get("cwd")
+    cwd = normalized.get("cwd")
     if cwd is not None:
         cwd = str(cwd)
 
-    disabled = bool(entry.get("disabled", False))
-    if "enabled" in entry and entry["enabled"] is False:
+    disabled = bool(normalized.get("disabled", False))
+    if "enabled" in normalized and normalized["enabled"] is False:
         disabled = True
 
     return ServerSpec(
@@ -140,6 +150,31 @@ def _extract_servers_dict(data: dict[str, Any], fmt: ConfigFormat) -> dict[str, 
     if fmt == "toml_codex":
         val = data.get("mcp_servers", {})
         return val if isinstance(val, dict) else {}
+    if fmt == "json_zed_context_servers":
+        val = data.get("context_servers", {})
+        return val if isinstance(val, dict) else {}
+    if fmt == "json_continue_mcp":
+        # Continue supports experimental.modelContextProtocolServers (list) or mcpServers (list/dict)
+        candidates = data.get("mcpServers")
+        if candidates is None and isinstance(data.get("experimental"), dict):
+            candidates = data["experimental"].get("modelContextProtocolServers")
+        if isinstance(candidates, dict):
+            return candidates
+        if isinstance(candidates, list):
+            out: dict[str, Any] = {}
+            for idx, item in enumerate(candidates):
+                if not isinstance(item, dict):
+                    continue
+                srv_name = str(item.get("name") or f"server-{idx + 1}")
+                if isinstance(item.get("transport"), dict):
+                    merged = dict(item["transport"])
+                    if "name" in item:
+                        merged["name"] = item["name"]
+                    out[srv_name] = merged
+                else:
+                    out[srv_name] = item
+            return out
+        return {}
     if fmt == "json_vscode_servers":
         if isinstance(data.get("servers"), dict):
             return data["servers"]
@@ -206,7 +241,44 @@ def create_backup(path: Path) -> Path | None:
 
 def server_to_client_dict(spec: ServerSpec, fmt: ConfigFormat) -> dict[str, Any]:
     """Convert normalized ServerSpec into client-native dict format."""
-    out: dict[str, Any] = {}
+    if fmt == "json_zed_context_servers":
+        if spec.transport == "stdio" or spec.command:
+            cmd_block: dict[str, Any] = {"path": spec.command or ""}
+            if spec.args:
+                cmd_block["args"] = list(spec.args)
+            if spec.env:
+                cmd_block["env"] = dict(spec.env)
+            out: dict[str, Any] = {"source": "custom", "command": cmd_block}
+            if spec.disabled:
+                out["enabled"] = False
+            return out
+        out = {"source": "custom", "url": spec.url or ""}
+        if spec.headers:
+            out["headers"] = dict(spec.headers)
+        if spec.disabled:
+            out["enabled"] = False
+        return out
+
+    if fmt == "json_continue_mcp":
+        transport_obj: dict[str, Any] = {}
+        if spec.transport == "stdio" or spec.command:
+            transport_obj["type"] = "stdio"
+            if spec.command is not None:
+                transport_obj["command"] = spec.command
+            if spec.args:
+                transport_obj["args"] = list(spec.args)
+            if spec.env:
+                transport_obj["env"] = dict(spec.env)
+        else:
+            transport_obj["type"] = "sse" if spec.transport == "sse" else "streamable-http"
+            if spec.url is not None:
+                transport_obj["url"] = spec.url
+            if spec.headers:
+                transport_obj["headers"] = dict(spec.headers)
+        out = {"name": spec.name, "transport": transport_obj}
+        return out
+
+    out = {}
     if spec.transport == "stdio" or spec.command:
         if fmt == "json_vscode_servers":
             out["type"] = "stdio"
@@ -331,10 +403,23 @@ def save_servers_to_config(
     if path.is_file():
         doc = load_raw_document(path, fmt)
 
-    root_key = "servers" if fmt == "json_vscode_servers" else "mcpServers"
-    doc[root_key] = {
-        name: server_to_client_dict(spec, fmt) for name, spec in servers.items()
-    }
+    if fmt == "json_zed_context_servers":
+        doc["context_servers"] = {
+            name: server_to_client_dict(spec, fmt) for name, spec in servers.items()
+        }
+    elif fmt == "json_continue_mcp":
+        exp = doc.get("experimental")
+        if not isinstance(exp, dict):
+            exp = {}
+        exp["modelContextProtocolServers"] = [
+            server_to_client_dict(spec, fmt) for spec in servers.values()
+        ]
+        doc["experimental"] = exp
+    else:
+        root_key = "servers" if fmt == "json_vscode_servers" else "mcpServers"
+        doc[root_key] = {
+            name: server_to_client_dict(spec, fmt) for name, spec in servers.items()
+        }
     path.write_text(
         json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

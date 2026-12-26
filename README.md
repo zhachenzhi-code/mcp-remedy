@@ -21,25 +21,32 @@ If you use multiple AI coding tools (Claude Desktop, Claude Code, Cursor, VS Cod
 
 ## Features
 
-- **Multi-Client Discovery (`scan`)**: Finds local and workspace MCP configs across 8+ AI clients automatically.
+- **Multi-Client Discovery (`scan`)**: Finds local and workspace MCP configs across **12 AI clients** automatically.
 - **Static + Windows-First Diagnostics (`check`)**:
   - JSON / JSONC / TOML syntax and schema validation
   - Executable resolution (`PATH`, relative paths, missing binaries)
   - Windows `npx` / `npm` / `pnpm` / `yarn` / `bunx` missing `cmd /c` wrapper check
   - Microsoft Store `WindowsApps` Python stub detection
   - Non-ASCII & unquoted spaced-path warnings
+  - Cross-client server config drift detection (`DUP001`)
   - Hardcoded plaintext API key / token detection in `env` and HTTP headers
 - **Real MCP Handshake Probe (`check --probe`)**:
   - Spawns `stdio` servers and performs a real JSON-RPC handshake (`initialize` -> `notifications/initialized` -> `tools/list`)
   - Probes remote `HTTP` / `SSE` endpoints
-  - Reports startup latency, server version, discovered tool count, and captured `stderr` when startup fails
-- **Safe Auto-Remediation (`fix`)**:
+  - Reports startup latency, server version, discovered tool count, estimated token cost, and captured `stderr` when startup fails
+- **Context Token Bloat Auditor (`audit`)**:
+  - Measures per-server and per-tool prompt token cost with ASCII share bars and a context budget grade (`A`–`D`)
+  - Flags overly verbose tool schemas and duplicate tool names across servers (`TOOL001`)
+- **Safe Auto-Remediation (`fix`) & Rollback (`restore`)**:
   - Automatically wraps Windows Node runners (`npx` -> `cmd /c npx`), replaces broken `WindowsApps` Python stubs when a real Python is installed, and normalizes malformed fields
   - Always creates a timestamped backup (`.bak.<timestamp>`) before writing and supports `--dry-run`
+  - List and roll back any backup cleanly with `mcp-remedy restore`
 - **Cross-Client Config Sync (`sync`)**:
   - Syncs MCP server definitions between any supported clients
-  - Automatically translates schemas (`mcpServers` JSON <-> VS Code `servers` JSON <-> Codex CLI `[mcp_servers.*]` TOML)
+  - Automatically translates schemas (`mcpServers` JSON <-> VS Code `servers` <-> Codex TOML <-> Zed `context_servers` <-> Continue MCP list)
   - Supports `--dry-run`, `--only <server>`, `--overwrite`, and automatic backups
+- **Redacted Shareable Reports (`check --report`)**:
+  - Exports GitHub-Issue-ready `.md` or self-contained dark-mode `.html` diagnostic reports with automatic secret masking
 - **CI & Automation Friendly**: `--json` output and meaningful exit codes on every command.
 
 ---
@@ -114,6 +121,23 @@ mcp-remedy sync --from cursor --to claude-code --dry-run
 mcp-remedy sync --from cursor --to codex --only github,filesystem
 ```
 
+### 5. Audit MCP tool token bloat & export redacted reports
+
+```bash
+# Measure how many LLM context tokens your MCP tools consume
+mcp-remedy audit --budget 12000
+
+# Export a secret-redacted Markdown or HTML diagnostic report
+mcp-remedy check --probe --report mcp-report.html
+```
+
+### 6. List and roll back config backups
+
+```bash
+mcp-remedy restore --list
+mcp-remedy restore --client cursor
+```
+
 ---
 
 ## Supported AI Clients
@@ -128,6 +152,10 @@ mcp-remedy sync --from cursor --to codex --only github,filesystem
 | `codex` | Codex CLI | TOML (`[mcp_servers.*]`) | `~/.codex/config.toml` |
 | `gemini-cli` | Gemini CLI | JSON (`mcpServers`) | `~/.gemini/settings.json` |
 | `antigravity` | Antigravity | JSON (`mcpServers`) | `~/.gemini/antigravity/mcp_config.json` |
+| `cline` | Cline (VS Code) | JSON (`mcpServers`) | `.../Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` |
+| `roo-code` | Roo Code (VS Code) | JSON (`mcpServers`) | `.../Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` |
+| `zed` | Zed | JSON (`context_servers`) | `%APPDATA%/Zed/settings.json`, `~/.config/zed/settings.json` |
+| `continue` | Continue | JSON (`modelContextProtocolServers`) | `~/.continue/config.json` |
 
 ---
 

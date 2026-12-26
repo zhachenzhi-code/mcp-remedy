@@ -36,6 +36,12 @@ CLIENT_REGISTRY: dict[str, ClientDescriptor] = {
     "antigravity": ClientDescriptor(
         "antigravity", "Antigravity", "json_mcp_servers"
     ),
+    "cline": ClientDescriptor("cline", "Cline (VS Code)", "json_mcp_servers"),
+    "roo-code": ClientDescriptor(
+        "roo-code", "Roo Code (VS Code)", "json_mcp_servers"
+    ),
+    "zed": ClientDescriptor("zed", "Zed", "json_zed_context_servers"),
+    "continue": ClientDescriptor("continue", "Continue", "json_continue_mcp"),
 }
 
 
@@ -53,15 +59,32 @@ def _default_global_paths(
 
     if plat.startswith("win"):
         claude_desktop = appdata / "Claude" / "claude_desktop_config.json"
-        vscode_global = appdata / "Code" / "User" / "mcp.json"
+        vscode_user_dir = appdata / "Code" / "User"
+        zed_config = appdata / "Zed" / "settings.json"
     elif plat == "darwin":
         app_support = user_home / "Library" / "Application Support"
         claude_desktop = app_support / "Claude" / "claude_desktop_config.json"
-        vscode_global = app_support / "Code" / "User" / "mcp.json"
+        vscode_user_dir = app_support / "Code" / "User"
+        zed_config = xdg_config / "zed" / "settings.json"
     else:
         claude_desktop = xdg_config / "Claude" / "claude_desktop_config.json"
-        vscode_global = xdg_config / "Code" / "User" / "mcp.json"
+        vscode_user_dir = xdg_config / "Code" / "User"
+        zed_config = xdg_config / "zed" / "settings.json"
 
+    vscode_global = vscode_user_dir / "mcp.json"
+    vscode_global_storage = vscode_user_dir / "globalStorage"
+    cline_config = (
+        vscode_global_storage
+        / "saoudrizwan.claude-dev"
+        / "settings"
+        / "cline_mcp_settings.json"
+    )
+    roo_config = (
+        vscode_global_storage
+        / "rooveterinaryinc.roo-cline"
+        / "settings"
+        / "mcp_settings.json"
+    )
     codex_home = Path(env_map.get("CODEX_HOME", str(user_home / ".codex")))
 
     return {
@@ -73,6 +96,10 @@ def _default_global_paths(
         "codex": [codex_home / "config.toml"],
         "gemini-cli": [user_home / ".gemini" / "settings.json"],
         "antigravity": [user_home / ".gemini" / "antigravity" / "mcp_config.json"],
+        "cline": [cline_config],
+        "roo-code": [roo_config],
+        "zed": [zed_config],
+        "continue": [user_home / ".continue" / "config.json"],
     }
 
 
@@ -103,11 +130,14 @@ def get_primary_config_path(
 def infer_config_format(path: Path) -> ConfigFormat:
     """Guess MCP config format from filename and extension."""
     name = path.name.lower()
+    parts_lower = [p.lower() for p in path.parts]
     if path.suffix.lower() == ".toml":
         return "toml_codex"
-    if ".vscode" in [p.lower() for p in path.parts] or (
-        name == "mcp.json" and "code" in [p.lower() for p in path.parts]
-    ):
+    if "zed" in parts_lower and name == "settings.json":
+        return "json_zed_context_servers"
+    if ".continue" in parts_lower and name == "config.json":
+        return "json_continue_mcp"
+    if ".vscode" in parts_lower or (name == "mcp.json" and "code" in parts_lower):
         return "json_vscode_servers"
     return "json_mcp_servers"
 

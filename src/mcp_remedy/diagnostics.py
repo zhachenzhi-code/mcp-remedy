@@ -374,3 +374,51 @@ def diagnose_config(
             diagnose_server(cfg, spec, platform=platform, which_fn=which_fn)
         )
     return issues
+
+
+def _server_signature(spec: ServerSpec) -> tuple[str, str, tuple[str, ...], str]:
+    return (
+        spec.transport,
+        (spec.command or "").strip(),
+        tuple(spec.args),
+        (spec.url or "").strip(),
+    )
+
+
+def diagnose_drift(configs: list[ClientConfig]) -> list[DiagnosticIssue]:
+    """Detect server definitions with the same name but different settings across configs."""
+    by_name: dict[str, list[tuple[ClientConfig, ServerSpec]]] = {}
+    for cfg in configs:
+        if cfg.parse_error:
+            continue
+        for name, spec in cfg.servers.items():
+            if spec.disabled:
+                continue
+            by_name.setdefault(name, []).append((cfg, spec))
+
+    issues: list[DiagnosticIssue] = []
+    for name, entries in by_name.items():
+        if len(entries) < 2:
+            continue
+        sigs = {_server_signature(spec) for _, spec in entries}
+        if len(sigs) > 1:
+            client_labels = ", ".join(
+                f"{c.client_id}({c.scope})" for c, _ in entries
+            )
+            first_cfg = entries[0][0]
+            issues.append(
+                DiagnosticIssue(
+                    code="DUP001",
+                    severity="warning",
+                    message=(
+                        f"Server '{name}' has diverging definitions across clients: {client_labels}."
+                    ),
+                    client_id=first_cfg.client_id,
+                    path=str(first_cfg.path),
+                    server_name=name,
+                    suggestion=(
+                        f"Align configs with `mcp-remedy sync --from <source> --to <target> --only {name} --overwrite`."
+                    ),
+                )
+            )
+    return issues

@@ -21,25 +21,30 @@
 
 ## 核心特性
 
-- **多客户端自动发现（`scan`）**：一键扫描本机与当前工作区下 8+ 款主流 AI 客户端的 MCP 配置文件。
+- **多客户端自动发现（`scan`）**：一键扫描本机与当前工作区下 **12 款主流 AI 客户端**的 MCP 配置文件。
 - **静态体检 + Windows 专属规则（`check`）**：
   - 校验 JSON / JSONC / TOML 配置语法与字段结构
   - 检查可执行文件是否在 `PATH` 或指定路径存在
   - 检测 Windows 下 `npx` / `npm` / `pnpm` / `yarn` / `bunx` 缺少 `cmd /c` 包装
   - 识别微软商店 `WindowsApps` Python 空壳别名
-  - 提示非 ASCII 路径、未转义空格路径风险
+  - 提示非 ASCII 路径、未转义空格路径风险，以及跨客户端同名配置漂移（`DUP001`）
   - 检测 `env` / HTTP Header 中硬编码的明文 API Key / Token
 - **真实 MCP 协议握手探测（`check --probe`）**：
   - 实际启动 `stdio` 服务并完成标准 JSON-RPC 握手（`initialize` -> `notifications/initialized` -> `tools/list`）
   - 探测远程 `HTTP` / `SSE` MCP 端点
-  - 输出启动耗时、服务版本、暴露的 Tool 数量，以及失败时捕获的原始 `stderr`
-- **安全自动修复（`fix`）**：
+  - 输出启动耗时、服务版本、暴露的 Tool 数量、估算 Token 开销，以及失败时捕获的原始 `stderr`
+- **上下文 Token 占用审计（`audit`）**：
+  - 按 Server / Tool 统计工具 Schema 占用的 Prompt Token 比例（带 ASCII 占比条与 `A`–`D` 评级）
+  - 标出体积臃肿的高耗工具，以及多服务间重名工具冲突（`TOOL001`）
+- **安全自动修复（`fix`）与一键回滚（`restore`）**：
   - 一键修复 Windows 下 `npx` 等 Node 命令的 `cmd /c` 包装、替换失效的 `WindowsApps` Python 别名、修正空参数等常见问题
-  - 修改前自动生成带时间戳的备份文件（`.bak.<timestamp>`），支持 `--dry-run` 预览变更
+  - 修改前自动生成带时间戳的备份文件（`.bak.<timestamp>`），并可通过 `mcp-remedy restore` 随时列出与安全回滚
 - **跨客户端配置同步（`sync`）**：
   - 支持任意受支持客户端之间同步 MCP 配置
-  - 自动转换配置结构（标准 `mcpServers` JSON <-> VS Code `servers` JSON <-> Codex CLI `[mcp_servers.*]` TOML）
+  - 自动转换配置结构（`mcpServers` JSON <-> VS Code `servers` <-> Codex TOML <-> Zed `context_servers` <-> Continue MCP 列表）
   - 支持 `--dry-run` 差异预览、`--only` 按名称筛选、`--overwrite` 覆盖模式及自动备份
+- **脱敏诊断报告导出（`check --report`）**：
+  - 支持导出自动打码敏感 Token 的 `.md`（适合贴 GitHub Issue）或独立暗色 `.html` 排障报告。
 
 ---
 
@@ -85,6 +90,16 @@ mcp-remedy fix --client claude-desktop
 # 6. 跨客户端同步（例如从 Cursor 同步到 Codex CLI，自动转 TOML）
 mcp-remedy sync --from cursor --to codex --dry-run
 mcp-remedy sync --from cursor --to codex --only github,filesystem
+
+# 7. 审计 MCP 工具的 LLM 上下文 Token 占用与重名工具冲突
+mcp-remedy audit --budget 12000
+
+# 8. 导出自动脱敏的 Markdown / HTML 诊断报告
+mcp-remedy check --probe --report mcp-report.html
+
+# 9. 查看历史备份并一键回滚
+mcp-remedy restore --list
+mcp-remedy restore --client cursor
 ```
 
 ---
@@ -101,6 +116,10 @@ mcp-remedy sync --from cursor --to codex --only github,filesystem
 | `codex` | Codex CLI | TOML (`[mcp_servers.*]`) | `~/.codex/config.toml` |
 | `gemini-cli` | Gemini CLI | JSON (`mcpServers`) | `~/.gemini/settings.json` |
 | `antigravity` | Antigravity | JSON (`mcpServers`) | `~/.gemini/antigravity/mcp_config.json` |
+| `cline` | Cline (VS Code) | JSON (`mcpServers`) | `Code/User/globalStorage/saoudrizwan.claude-dev/...` |
+| `roo-code` | Roo Code (VS Code) | JSON (`mcpServers`) | `Code/User/globalStorage/rooveterinaryinc.roo-cline/...` |
+| `zed` | Zed | JSON (`context_servers`) | `%APPDATA%/Zed/settings.json` / `~/.config/zed/settings.json` |
+| `continue` | Continue | JSON (`modelContextProtocolServers`) | `~/.continue/config.json` |
 
 ---
 

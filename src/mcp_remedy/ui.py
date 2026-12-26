@@ -7,12 +7,14 @@ import sys
 from pathlib import Path
 
 from .models import (
+    BackupEntry,
     ClientConfig,
     DiagnosticIssue,
     FixAction,
     HandshakeResult,
     SyncAction,
 )
+from .tokens import TokenAuditReport
 
 
 class Theme:
@@ -136,6 +138,8 @@ def format_check(
                         meta_parts = [f"{p.latency_ms:.0f}ms"]
                         if p.tool_count is not None:
                             meta_parts.append(f"{p.tool_count} tool(s)")
+                        if p.estimated_tokens:
+                            meta_parts.append(f"~{p.estimated_tokens:,} tok")
                         if p.server_name_reported:
                             ver = f" v{p.server_version}" if p.server_version else ""
                             meta_parts.append(f"{p.server_name_reported}{ver}")
@@ -242,4 +246,77 @@ def format_sync(
     if backup_path:
         lines.append("")
         lines.append(f"Backup created: {theme.dim(str(backup_path))}")
+    return "\n".join(lines)
+
+
+def _ascii_bar(pct: float, width: int = 20) -> str:
+    filled = max(0, min(width, round(pct / 100.0 * width)))
+    return "[" + "#" * filled + "-" * (width - filled) + "]"
+
+
+def format_audit(report: TokenAuditReport, theme: Theme) -> str:
+    lines: list[str] = []
+    lines.append(theme.bold("MCP Context Token Audit"))
+    lines.append("")
+
+    if report.total_servers == 0:
+        lines.append(theme.dim("No reachable MCP servers returned tool schemas."))
+        return "\n".join(lines)
+
+    grade_colored = (
+        theme.green(report.grade)
+        if report.grade in ("A", "B")
+        else (theme.yellow(report.grade) if report.grade == "C" else theme.red(report.grade))
+    )
+    lines.append(
+        f"  Grade: {grade_colored}  |  Total: {theme.bold(f'{report.total_tokens:,}')} / "
+        f"{report.budget:,} est. tokens  |  {report.total_tools} tool(s) across {report.total_servers} server(s)"
+    )
+    lines.append("")
+
+    for srv in report.servers:
+        bar = _ascii_bar(srv.share_pct, width=18)
+        lines.append(
+            f"  {theme.cyan(srv.server_name):<24} {bar}  "
+            f"{srv.estimated_tokens:>6,} tok ({srv.share_pct:>4.1f}%)  [{srv.tool_count} tools, {srv.client_id}]"
+        )
+        for tool in srv.heaviest_tools[:2]:
+            lines.append(
+                f"    {theme.dim(f'- {tool.name}: ~{tool.estimated_tokens:,} tok')}"
+            )
+
+    if report.heavy_tools:
+        lines.append("")
+        lines.append(theme.yellow(f"Heavy Tools ({len(report.heavy_tools)}):"))
+        for owner, tool in report.heavy_tools[:8]:
+            lines.append(
+                f"  {theme.yellow('[BLOAT]')} {owner} -> {tool.name} (~{tool.estimated_tokens:,} tok)"
+            )
+
+    if report.duplicate_tools:
+        lines.append("")
+        lines.append(theme.yellow(f"Duplicate Tool Names ({len(report.duplicate_tools)}):"))
+        for dup in report.duplicate_tools:
+            lines.append(
+                f"  {theme.yellow('[TOOL001]')} '{dup.tool_name}' exposed by: {', '.join(dup.servers)}"
+            )
+
+    return "\n".join(lines)
+
+
+def format_backups(entries: list[BackupEntry], theme: Theme) -> str:
+    lines: list[str] = []
+    lines.append(theme.bold("MCP Remedy Config Backups"))
+    lines.append("")
+    if not entries:
+        lines.append(theme.dim("No backup files (*.bak.*) found."))
+        return "\n".join(lines)
+
+    for idx, entry in enumerate(entries, start=1):
+        lines.append(
+            f"  {theme.cyan(f'#{idx:<2}')} {entry.client_id:<15} {entry.modified_at}  "
+            f"{entry.size_bytes:>6} B"
+        )
+        lines.append(f"      backup: {theme.dim(str(entry.backup_path))}")
+        lines.append(f"      target: {theme.dim(str(entry.original_path))}")
     return "\n".join(lines)

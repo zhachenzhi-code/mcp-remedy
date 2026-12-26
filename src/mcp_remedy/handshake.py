@@ -14,7 +14,8 @@ import urllib.request
 from typing import Any
 
 from . import __version__
-from .models import HandshakeResult, ServerSpec
+from .models import HandshakeResult, ServerSpec, ToolSchema
+from .tokens import parse_tool_schemas
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -212,16 +213,16 @@ def probe_stdio_server(
 
         tools_resp, _ = _read_jsonrpc_response(stdout_q, 2, deadline)
         tool_names: list[str] = []
+        parsed_tools: list[ToolSchema] = []
         tool_count: int | None = None
+        estimated_tokens = 0
         if tools_resp and isinstance(tools_resp.get("result"), dict):
             tools_list = tools_resp["result"].get("tools")
             if isinstance(tools_list, list):
-                tool_count = len(tools_list)
-                tool_names = [
-                    str(t.get("name", ""))
-                    for t in tools_list
-                    if isinstance(t, dict) and t.get("name")
-                ]
+                parsed_tools = parse_tool_schemas(tools_list)
+                tool_count = len(parsed_tools)
+                tool_names = [t.name for t in parsed_tools]
+                estimated_tokens = sum(t.estimated_tokens for t in parsed_tools)
 
         elapsed = (time.monotonic() - started) * 1000.0
         return HandshakeResult(
@@ -239,6 +240,8 @@ def probe_stdio_server(
             ),
             tool_count=tool_count,
             tool_names=tool_names,
+            tools=parsed_tools,
+            estimated_tokens=estimated_tokens,
             stderr="\n".join(stderr_lines).strip() or None,
         )
     except Exception as exc:
