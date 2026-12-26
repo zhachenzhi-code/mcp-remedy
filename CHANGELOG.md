@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-27
+
+### Added
+- OpenCode and GitHub Copilot CLI discovery, parsers, and sync targets. Seven supported configuration layouts across 14 clients.
+- Read-only `diff --from ... --to ...` with field names, workspace-only discovery, and ordered parallel probes via -j.
+- Per-tool audit snapshots and comparisons with an optional token-growth threshold.
+
+### Changed
+- Stdio, Streamable HTTP, and legacy SSE share protocol validation and paginated tool discovery. Probes negotiate the protocol, carry HTTP sessions forward, and reject non-MCP responses.
+- Audit exits 1 for failed probes or unreadable configs, even outside strict mode. An incomplete audit never produces a snapshot.
+- CLI output and reports mask common credentials, including query values and sensitive command arguments. HTML reports include suggested fixes, per-server tool costs, and name collisions.
+- Config edits preserve unrelated entries, detect stale inputs, and validate rendered files before replacement. Restore uses the timestamp and numeric suffix of the backup name for ordering.
+
+### Fixed
+- JSONC comments and strings containing punctuation survive edits. Malformed fields and duplicate keys are diagnosed instead of being silently normalized.
+- No-op sync skips backups. Unsupported auth and legacy SSE conversions stop before writing.
+- Handle verbose stderr without blocking the child. Include the most recent error lines on failure.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

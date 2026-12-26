@@ -1,0 +1,133 @@
+"""JSONC parsing and small, position-preserving edits of existing documents."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+
+def strip_jsonc(text: str) -> str:
+    """Blank comments and trailing commas without shifting offsets or touching strings."""
+    chars = list(text)
+    i = 0
+    comma = None
+    previous = ""
+    while i < len(text):
+        if text.startswith("//", i) or text.startswith("/*", i):
+            if text[i + 1] == "/":
+                end = i + 2
+                while end < len(text) and text[end] not in "\r\n":
+                    end += 1
+            else:
+                end = text.find("*/", i + 2)
+                if end < 0:
+                    raise ValueError("Unterminated JSONC block comment.")
+                end += 2
+            for j in range(i, end):
+                if text[j] not in "\r\n":
+                    chars[j] = " "
+            i = end
+            continue
+        ch = text[i]
+        if ch in " \t\r\n":
+            i += 1
+            continue
+        if ch in "]}" and comma is not None:
+            chars[comma] = " "
+        if ch == "," and previous in ("[", "{", ","):
+            raise ValueError("Misplaced comma in JSONC document.")
+        previous = ch
+        comma = i if ch == "," else None
+        if ch == '"':
+            _, i = json.decoder.scanstring(text, i + 1)
+        else:
+            i += 1
+    return "".join(chars)
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError(f"Duplicate JSON key: {name!r}")
+        result[name] = value
+    return result
+
+
+def loads(text: str) -> dict[str, Any]:
+    cleaned = strip_jsonc(text)
+    if not cleaned.strip():
+        return {}
+    return json.loads(cleaned, object_pairs_hook=_unique)
+
+
+def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:
+    """Edit values in place when possible. Keep comments, BOM (handled by caller), and EOLs."""
+    cleaned = strip_jsonc(text)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    decoder = json.JSONDecoder()
+    edits: list[tuple[int, int, str]] = []
+
+    def skip(pos: int) -> int:
+        while pos < len(cleaned) and cleaned[pos] in " \n\r\t":
+            pos += 1
+        return pos
+
+    def indent(pos: int) -> str:
+        line = text[text.rfind("\n", 0, pos) + 1 : pos]
+        return re.match(r"[ \t]*", line)[0]
+
+    def render(value: Any, prefix: str) -> str:
+        return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).replace(
+            "\n", newline + prefix
+        )
+
+    def visit(start: int, end: int, old: Any, new: Any) -> None:
+        if old == new and type(old) is type(new):
+            return
+        mapping = isinstance(old, dict) and isinstance(new, dict) and old.keys() <= new.keys()
+        sequence = isinstance(old, list) and isinstance(new, list) and len(old) <= len(new)
+        if not mapping and not sequence:
+            edits.append((start, end, render(new, indent(start))))
+            return
+        pos = skip(start + 1)
+        first = pos
+        last_end = start + 1
+        for idx in range(len(old)):
+            if idx:
+                pos = skip(pos + 1)
+            if mapping:
+                key, pos = decoder.raw_decode(cleaned, pos)
+                pos = skip(skip(pos) + 1)
+            else:
+                key = idx
+            _, last_end = decoder.raw_decode(cleaned, pos)
+            visit(pos, last_end, old[key], new[key])
+            pos = skip(last_end)
+        if len(new) == len(old):
+            return
+        base = indent(start)
+        prefix = indent(first) if old and "\n" in text[start:first] else base + "  "
+        if mapping:
+            additions = [
+                json.dumps(k, ensure_ascii=False) + ": " + render(v, prefix)
+                for k, v in new.items()
+                if k not in old
+            ]
+        else:
+            additions = [render(v, prefix) for v in new[len(old) :]]
+        # Insert before the old trailing comma and any following comments.
+        block = (
+            ("," if old else "") + newline + prefix + ("," + newline + prefix).join(additions)
+        )
+        if "\n" not in text[last_end:end]:
+            block += newline + base
+        edits.append((last_end, last_end, block))
+
+    if not cleaned.strip():
+        return text + (newline if text else "") + render(after, "") + newline
+    visit(skip(0), len(cleaned.rstrip()), before, after)
+    for start, end, value in sorted(edits, reverse=True):
+        text = text[:start] + value + text[end:]
+    return text

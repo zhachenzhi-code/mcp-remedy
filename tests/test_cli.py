@@ -51,13 +51,7 @@ class TestCLI(unittest.TestCase):
             src = Path(tmp) / "source.json"
             dst = Path(tmp) / "target.toml"
             src.write_text(
-                json.dumps(
-                    {
-                        "mcpServers": {
-                            "demo": {"command": "uvx", "args": ["mcp-demo"]}
-                        }
-                    }
-                ),
+                json.dumps({"mcpServers": {"demo": {"command": "uvx", "args": ["mcp-demo"]}}}),
                 encoding="utf-8",
             )
             code, out = self._run(

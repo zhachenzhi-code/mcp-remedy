@@ -46,9 +46,7 @@ class TestFixer(unittest.TestCase):
             self.assertTrue(bp.is_file())
             updated = json.loads(p.read_text(encoding="utf-8"))
             self.assertEqual(updated["mcpServers"]["fs"]["command"], "cmd")
-            self.assertEqual(
-                updated["mcpServers"]["fs"]["args"][:2], ["/c", "npx"]
-            )
+            self.assertEqual(updated["mcpServers"]["fs"]["args"][:2], ["/c", "npx"])
 
 
 if __name__ == "__main__":

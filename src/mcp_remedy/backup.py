@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import shutil
+import re
 from datetime import datetime
 from pathlib import Path
 
 from .models import BackupEntry, ClientConfig
-from .parsers import create_backup
+from .storage import replace_file
+
+
+def _sort_key(entry: BackupEntry) -> tuple[str, int]:
+    stamp, _, n = entry.backup_path.name.rsplit(".bak.", 1)[1].partition(".")
+    return stamp, int(n or "0")
 
 
 def list_backups_for_config(cfg: ClientConfig) -> list[BackupEntry]:
@@ -19,9 +24,11 @@ def list_backups_for_config(cfg: ClientConfig) -> list[BackupEntry]:
     prefix = f"{cfg.path.name}.bak."
     entries: list[BackupEntry] = []
     for candidate in parent.iterdir():
+        if not candidate.name.startswith(prefix) or candidate.is_symlink():
+            continue
         if not candidate.is_file():
             continue
-        if not candidate.name.startswith(prefix):
+        if not re.fullmatch(r"\d{8}-\d{6}(?:\.\d+)?", candidate.name[len(prefix) :]):
             continue
         stat = candidate.stat()
         mtime = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
@@ -35,7 +42,7 @@ def list_backups_for_config(cfg: ClientConfig) -> list[BackupEntry]:
             )
         )
 
-    entries.sort(key=lambda e: (e.backup_path.stat().st_mtime, e.backup_path.name), reverse=True)
+    entries.sort(key=_sort_key, reverse=True)
     return entries
 
 
@@ -49,7 +56,7 @@ def list_backups(configs: list[ClientConfig]) -> list[BackupEntry]:
                 seen.add(entry.backup_path)
                 all_entries.append(entry)
     all_entries.sort(
-        key=lambda e: (e.backup_path.stat().st_mtime, e.backup_path.name),
+        key=_sort_key,
         reverse=True,
     )
     return all_entries
@@ -67,10 +74,10 @@ def restore_backup(
     if dry_run:
         return None
 
-    pre_restore: Path | None = None
-    if snapshot_current and entry.original_path.is_file():
-        pre_restore = create_backup(entry.original_path)
-
-    entry.original_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(entry.backup_path, entry.original_path)
-    return pre_restore
+    previous = entry.original_path.read_bytes() if entry.original_path.exists() else None
+    return replace_file(
+        entry.original_path,
+        entry.backup_path.read_bytes(),
+        previous=previous,
+        backup=snapshot_current,
+    )

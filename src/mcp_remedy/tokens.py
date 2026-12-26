@@ -57,6 +57,7 @@ class ServerTokenUsage:
     estimated_tokens: int
     share_pct: float
     heaviest_tools: list[ToolSchema] = field(default_factory=list)
+    scope: str = "custom"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +66,7 @@ class ServerTokenUsage:
             "tool_count": self.tool_count,
             "estimated_tokens": self.estimated_tokens,
             "share_pct": round(self.share_pct, 1),
+            "scope": self.scope,
             "heaviest_tools": [t.to_dict() for t in self.heaviest_tools],
         }
 
@@ -134,9 +136,7 @@ def audit_probes(
 
     for p in ok_probes:
         share = (p.estimated_tokens / total_tokens * 100.0) if total_tokens > 0 else 0.0
-        sorted_tools = sorted(
-            p.tools, key=lambda t: t.estimated_tokens, reverse=True
-        )
+        sorted_tools = sorted(p.tools, key=lambda t: t.estimated_tokens, reverse=True)
         server_usages.append(
             ServerTokenUsage(
                 client_id=p.client_id,
@@ -145,9 +145,10 @@ def audit_probes(
                 estimated_tokens=p.estimated_tokens,
                 share_pct=share,
                 heaviest_tools=sorted_tools[:3],
+                scope=p.scope,
             )
         )
-        owner_label = f"{p.client_id}:{p.server_name}"
+        owner_label = f"{p.client_id}/{p.scope}:{p.server_name}"
         for tool in p.tools:
             tool_owners.setdefault(tool.name, []).append(owner_label)
             if tool.estimated_tokens >= heavy_tool_threshold:
@@ -167,7 +168,7 @@ def audit_probes(
         total_tools=total_tools,
         total_tokens=total_tokens,
         budget=budget,
-        grade=compute_grade(total_tokens, budget),
+        grade=compute_grade(total_tokens, budget) if ok_probes else "N/A",
         servers=server_usages,
         heavy_tools=heavy_tools,
         duplicate_tools=duplicates,

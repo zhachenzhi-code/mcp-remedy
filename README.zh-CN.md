@@ -22,25 +22,71 @@
 
 ---
 
+## 试用 0.3 开发版
+
+在本仓库的根目录运行以下命令。PyPI 上的 0.2.0 尚未包含这些新参数。
+
+```bash
+uv run --no-project --with . mcp-remedy --version
+uv run --no-project --with . mcp-remedy scan --workspace-only .
+```
+
+要多次使用，可以在虚拟环境里运行 `pip install -e .`。Python 3.11 及以上只用标准库，3.10 需要 `tomli`。
+
+### 先比较再同步
+
+```bash
+mcp-remedy diff --from cursor --to codex
+mcp-remedy sync --from cursor --to codex --only filesystem --dry-run
+```
+
+`diff` 列出仅一端存在的服务和发生变化的字段名，隐藏字段值。比较范围包括传输类型、命令、参数、环境变量、URL、请求头、工作目录、启用状态和 Codex 请求头环境引用。客户端 ID 指向全局配置，项目配置可直接传文件路径。
+
+`fix` 和 `sync` 会在写入前重新解析并核对候选文件，默认先备份，再替换目标。未涉及的服务保留原配置。修改过的 TOML 表可能重新排版并丢失表内注释，部分内联表需要手动编辑。`--overwrite` 会替换选中的服务定义，可能丢弃客户端专有字段。同步可能复制明文凭据，请检查源文件并妥善保管备份。涉及多个文件时，每个文件独立写入。
+
+### 只查当前项目，追踪工具开销变化
+
+```bash
+mcp-remedy check --workspace-only . --strict
+mcp-remedy check --file ./trusted.json --probe -j 4 --report report.html
+mcp-remedy audit --file ./trusted.json --snapshot before.json
+mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 --json
+```
+
+- `--workspace-only DIR` 只查指定目录下的项目配置。`--workspace DIR` 同时查全局配置。扫描所有客户端时，Claude Code 和 Copilot 共用的 `.mcp.json` 只处理一次，列在 Claude Code 下。
+- `check --probe` 和 `audit` 都可能启动程序、继承当前环境变量，并携带配置中的凭据联系远端。请先用 `scan`、静态 `check` 或 `diff` 检查配置。避免在未审核的外部贡献上运行实时探测。
+- `-j` 接受 1 到 32，默认串行。结果保留发现顺序。对声明有工具的服务，会逐页获取工具。单条响应上限 4 MiB，每个服务最多 100 页、10,000 个工具。
+- HTTP 探测支持静态请求头和 Codex 环境变量引用。不会弹出 OAuth 登录、跟随重定向或模拟所有客户端的变量展开规则。报告和 JSON 会遮盖常见凭据，外发前仍需人工检查。
+- `--snapshot` 要求使用新的 JSON 文件名。只有审计完整时才写入客户端、范围、服务名、工具名和估算值。快照省略路径、参数和工具描述。前后两次请使用相同筛选条件。总数累加选中配置的工具，含重复项。`--max-growth 200` 允许最多增加 200 个估算 Token。估算值与具体模型的分词结果可能不同。
+- 配置与协议参考 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[OpenCode](https://opencode.ai/docs/mcp-servers/) 和 [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)。
+
+### 退出码
+
+- `0` 表示完成且未触发失败条件。
+- `1` 表示检查出错、审计不完整、增长超限或存在配置差异。`--strict` 还会将检查警告、审计超预算或重名工具视为失败。
+- `2` 表示参数、路径或操作有误。
+
+---
+
 ## 核心特性
 
-- **多客户端自动发现（`scan`）**：一键扫描本机与当前工作区下 **12 款主流 AI 客户端**的 MCP 配置文件。
+- **多客户端自动发现（`scan`）**：一键扫描本机与当前工作区下 **14 款主流 AI 客户端**的 MCP 配置文件。
 - **静态体检 + Windows 专属规则（`check`）**：
   - 校验 JSON / JSONC / TOML 配置语法与字段结构
   - 检查可执行文件是否在 `PATH` 或指定路径存在
   - 检测 Windows 下 `npx` / `npm` / `pnpm` / `yarn` / `bunx` 缺少 `cmd /c` 包装
   - 识别微软商店 `WindowsApps` Python 空壳别名
-  - 提示非 ASCII 路径、未转义空格路径风险，以及跨客户端同名配置漂移（`DUP001`）
+  - 提示非 ASCII 路径和跨客户端同名配置漂移（`DUP001`）
   - 检测 `env` / HTTP Header 中硬编码的明文 API Key / Token
 - **真实 MCP 协议握手探测（`check --probe`）**：
   - 实际启动 `stdio` 服务并完成标准 JSON-RPC 握手（`initialize` -> `notifications/initialized` -> `tools/list`）
   - 探测远程 `HTTP` / `SSE` MCP 端点
-  - 输出启动耗时、服务版本、暴露的 Tool 数量、估算 Token 开销，以及失败时捕获的原始 `stderr`
+  - 输出启动耗时、服务版本、暴露的 Tool 数量、估算 Token 开销，以及失败时捕获的经脱敏处理的 `stderr`
 - **上下文 Token 占用审计（`audit`）**：
   - 按 Server / Tool 统计工具 Schema 占用的 Prompt Token 比例（带 ASCII 占比条与 `A`–`D` 评级）
   - 标出体积臃肿的高耗工具，以及多服务间重名工具冲突（`TOOL001`）
 - **安全自动修复（`fix`）与一键回滚（`restore`）**：
-  - 一键修复 Windows 下 `npx` 等 Node 命令的 `cmd /c` 包装、替换失效的 `WindowsApps` Python 别名、修正空参数等常见问题
+  - 一键修复 Windows 下 `npx` 等 Node 命令的 `cmd /c` 包装、替换失效的 `WindowsApps` Python 别名、清理命令与 URL 首尾空白等常见问题
   - 修改前自动生成带时间戳的备份文件（`.bak.<timestamp>`），并可通过 `mcp-remedy restore` 随时列出与安全回滚
 - **跨客户端配置同步（`sync`）**：
   - 支持任意受支持客户端之间同步 MCP 配置
@@ -53,11 +99,11 @@
 
 ## 快速开始
 
-### 免安装直接运行（推荐 `uvx`）
+### 运行已发布版本（推荐 `uvx`）
 
 ```bash
 uvx mcp-remedy scan
-uvx mcp-remedy check --probe
+uvx mcp-remedy check
 ```
 
 ### 安装为全局命令
@@ -111,6 +157,8 @@ mcp-remedy restore --client cursor
 
 | Client ID | 客户端 | 配置格式 | 默认配置路径 |
 | --- | --- | --- | --- |
+| `opencode` | OpenCode | JSONC（`mcp.servers` 或旧版 `mcp`） | `~/.config/opencode/opencode.json[c]`、`<workspace>/[.opencode/]opencode.json[c]` |
+| `copilot` | GitHub Copilot CLI | JSON（`mcpServers`） | `~/.copilot/mcp-config.json` 或 `COPILOT_HOME`、`<workspace>/.github/mcp.json`、`<workspace>/.mcp.json` |
 | `claude-desktop` | Claude Desktop | JSON (`mcpServers`) | `%APPDATA%/Claude/claude_desktop_config.json` 等 |
 | `claude-code` | Claude Code | JSON (`mcpServers`) | `~/.claude.json`、`<workspace>/.mcp.json` |
 | `cursor` | Cursor | JSON (`mcpServers`) | `~/.cursor/mcp.json`、`<workspace>/.cursor/mcp.json` |

@@ -1,381 +1,207 @@
-"""Live MCP protocol handshake probe for stdio and HTTP/SSE servers."""
+"""Bounded MCP probes with one shared deadline for all handshake stages."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
+import signal
 import subprocess
-import sys
 import threading
 import time
-import urllib.error
-import urllib.request
-from typing import Any
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
+from typing import Any, BinaryIO
 
-from . import __version__
-from .models import HandshakeResult, ServerSpec, ToolSchema
-from .tokens import parse_tool_schemas
+from .http_transport import HTTPTransport
+from .models import ClientConfig, HandshakeResult, ServerSpec
+from .protocol import MAX_MESSAGE, MCP_PROTOCOL_VERSION, handshake, remaining
 
-MCP_PROTOCOL_VERSION = "2024-11-05"
-
-
-def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        proc.terminate()
-        proc.wait(timeout=1.5)
-    except Exception:
-        try:
-            proc.kill()
-            proc.wait(timeout=1.5)
-        except Exception:
-            pass
+__all__ = [
+    "MCP_PROTOCOL_VERSION",
+    "probe_configs",
+    "probe_http_server",
+    "probe_server",
+    "probe_stdio_server",
+]
 
 
-def _reader_thread(
-    stream: Any, out_queue: queue.Queue[bytes | None]
-) -> None:
-    try:
-        while True:
-            line = stream.readline()
-            if not line:
-                break
-            out_queue.put(line)
-    except Exception:
-        pass
-    finally:
-        out_queue.put(None)
+class StdioTransport:
+    version: str | None = None
 
-
-def _read_jsonrpc_response(
-    stdout_q: queue.Queue[bytes | None],
-    expected_id: int,
-    deadline: float,
-) -> tuple[dict[str, Any] | None, list[str]]:
-    """Read newline-delimited JSON-RPC messages until `expected_id` arrives."""
-    noise: list[str] = []
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return None, noise
-        try:
-            raw = stdout_q.get(timeout=min(remaining, 0.2))
-        except queue.Empty:
-            continue
-        if raw is None:
-            return None, noise
-
-        line = raw.decode("utf-8", errors="replace").strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            noise.append(line)
-            continue
-
-        if isinstance(msg, dict) and msg.get("id") == expected_id:
-            return msg, noise
-
-
-def probe_stdio_server(
-    client_id: str,
-    spec: ServerSpec,
-    *,
-    timeout: float = 8.0,
-) -> HandshakeResult:
-    """Spawn a stdio MCP server and execute initialize + tools/list handshake."""
-    started = time.monotonic()
-    if not spec.command or not spec.command.strip():
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport="stdio",
-            ok=False,
-            latency_ms=0.0,
-            error="Missing stdio command.",
-        )
-
-    cmd = [spec.command.strip(), *spec.args]
-    env = os.environ.copy()
-    env.update(spec.env)
-
-    creationflags = 0
-    if sys.platform.startswith("win") and hasattr(subprocess, "CREATE_NO_WINDOW"):
-        creationflags = subprocess.CREATE_NO_WINDOW
-
-    try:
-        proc = subprocess.Popen(
-            cmd,
+    def __init__(self, spec: ServerSpec, deadline: float):
+        command = (spec.command or "").strip()
+        if not command:
+            raise ValueError("Missing stdio command.")
+        self.deadline = deadline
+        self.output: queue.Queue[bytes | None] = queue.Queue(maxsize=16)
+        self.outgoing: queue.Queue[bytes | None] = queue.Queue()
+        self.errors: deque[str] = deque(maxlen=40)
+        self.stop = threading.Event()
+        self.proc = subprocess.Popen(
+            [os.path.expanduser(command), *spec.args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=env,
-            cwd=spec.cwd or None,
-            creationflags=creationflags,
+            env={**os.environ, **spec.env},
+            cwd=os.path.expandvars(os.path.expanduser(spec.cwd)) if spec.cwd else None,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            start_new_session=os.name == "posix",
         )
-    except OSError as exc:
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport="stdio",
-            ok=False,
-            latency_ms=(time.monotonic() - started) * 1000.0,
-            error=f"Failed to spawn process: {exc}",
-        )
+        assert self.proc.stdout and self.proc.stderr and self.proc.stdin
+        self.workers = [
+            threading.Thread(target=self._write, args=(self.proc.stdin,), daemon=True),
+            threading.Thread(target=self._read, args=(self.proc.stdout, False), daemon=True),
+            threading.Thread(target=self._read, args=(self.proc.stderr, True), daemon=True),
+        ]
+        for thread in self.workers:
+            thread.start()
 
-    stdout_q: queue.Queue[bytes | None] = queue.Queue()
-    stderr_lines: list[str] = []
+    def _write(self, stream: BinaryIO) -> None:
+        # A peer can stop reading mid-page. Keep pipe writes off the deadline thread.
+        with contextlib.suppress(OSError, ValueError), stream:
+            while (data := self.outgoing.get()) is not None:
+                stream.write(data)
+                stream.flush()
 
-    def _drain_stderr() -> None:
-        if not proc.stderr:
-            return
+    def _read(self, stream: BinaryIO, stderr: bool) -> None:
+        # Keep draining stderr even when the retained tail is full.
+        with stream, contextlib.suppress(OSError, ValueError):
+            while True:
+                raw = stream.readline(1024 if stderr else MAX_MESSAGE + 1)
+                if stderr:
+                    if not raw:
+                        return
+                    self.errors.append(raw.decode("utf-8", errors="replace").rstrip())
+                    continue
+                while not self.stop.is_set():
+                    try:
+                        self.output.put(raw or None, timeout=0.05)
+                        break
+                    except queue.Full:
+                        continue
+                if not raw or self.stop.is_set():
+                    return
+
+    def send(self, message: dict[str, Any]) -> Any:
+        method = message["method"]
+        assert self.proc.stdin
+        remaining(self.deadline)
+        self.outgoing.put(json.dumps(message).encode() + b"\n")
+        if "id" not in message:
+            return None
+        noisy = False
+        while True:
+            try:
+                raw = self.output.get(timeout=remaining(self.deadline))
+            except (TimeoutError, queue.Empty) as exc:
+                raise TimeoutError(f"Timed out waiting for {method} response.") from exc
+            if raw is None:
+                note = " Non-JSON stdout detected." if noisy else ""
+                raise ValueError(f"Process closed stdout before {method} response.{note}")
+            if len(raw) > MAX_MESSAGE:
+                raise ValueError(f"{method}: response too large")
+            try:
+                data = json.loads(raw)
+            except (ValueError, UnicodeError):
+                noisy = True
+                continue
+            if (
+                isinstance(data, dict)
+                and data.get("id") == message["id"]
+                and "method" not in data
+            ):
+                return data
+
+    def close(self) -> None:
+        self.stop.set()
+        self.outgoing.put(None)
+        # Deliver the initialized notification even for servers with no tools.
+        self.workers[0].join(timeout=0.05)
+        if self.proc.poll() is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(timeout=0.05)
+        if os.name == "posix":
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.proc.pid, signal.SIGTERM)
+        elif self.proc.poll() is None:
+            self.proc.terminate()
         try:
-            for raw in iter(proc.stderr.readline, b""):
-                stderr_lines.append(raw.decode("utf-8", errors="replace").rstrip())
-                if len(stderr_lines) >= 40:
-                    break
-        except Exception:
-            pass
-
-    t_out = threading.Thread(
-        target=_reader_thread, args=(proc.stdout, stdout_q), daemon=True
-    )
-    t_err = threading.Thread(target=_drain_stderr, daemon=True)
-    t_out.start()
-    t_err.start()
-
-    deadline = started + timeout
-    try:
-        init_req = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "mcp-remedy", "version": __version__},
-            },
-        }
-        assert proc.stdin is not None
-        proc.stdin.write((json.dumps(init_req) + "\n").encode("utf-8"))
-        proc.stdin.flush()
-
-        init_resp, noise = _read_jsonrpc_response(stdout_q, 1, deadline)
-        if init_resp is None:
-            exit_code = proc.poll()
-            _terminate_process(proc)
-            t_err.join(timeout=0.5)
-            elapsed = (time.monotonic() - started) * 1000.0
-            if exit_code is not None:
-                err_msg = f"Process exited prematurely with code {exit_code} before initialize response."
+            self.proc.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(self.proc.pid, signal.SIGKILL)
             else:
-                err_msg = f"Timed out after {timeout:.1f}s waiting for initialize response."
-            if noise:
-                err_msg += f" Non-JSON stdout detected: {noise[0][:120]!r}"
-            return HandshakeResult(
-                server_name=spec.name,
-                client_id=client_id,
-                transport="stdio",
-                ok=False,
-                latency_ms=elapsed,
-                error=err_msg,
-                stderr="\n".join(stderr_lines).strip() or None,
-            )
-
-        if "error" in init_resp:
-            _terminate_process(proc)
-            t_err.join(timeout=0.5)
-            return HandshakeResult(
-                server_name=spec.name,
-                client_id=client_id,
-                transport="stdio",
-                ok=False,
-                latency_ms=(time.monotonic() - started) * 1000.0,
-                error=f"Initialize returned JSON-RPC error: {init_resp['error']}",
-                stderr="\n".join(stderr_lines).strip() or None,
-            )
-
-        result_obj = init_resp.get("result") or {}
-        server_info = result_obj.get("serverInfo") or {}
-        protocol_ver = result_obj.get("protocolVersion")
-
-        # Send initialized notification
-        notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        proc.stdin.write((json.dumps(notif) + "\n").encode("utf-8"))
-
-        # Request tools/list
-        tools_req = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
-        proc.stdin.write((json.dumps(tools_req) + "\n").encode("utf-8"))
-        proc.stdin.flush()
-
-        tools_resp, _ = _read_jsonrpc_response(stdout_q, 2, deadline)
-        tool_names: list[str] = []
-        parsed_tools: list[ToolSchema] = []
-        tool_count: int | None = None
-        estimated_tokens = 0
-        if tools_resp and isinstance(tools_resp.get("result"), dict):
-            tools_list = tools_resp["result"].get("tools")
-            if isinstance(tools_list, list):
-                parsed_tools = parse_tool_schemas(tools_list)
-                tool_count = len(parsed_tools)
-                tool_names = [t.name for t in parsed_tools]
-                estimated_tokens = sum(t.estimated_tokens for t in parsed_tools)
-
-        elapsed = (time.monotonic() - started) * 1000.0
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport="stdio",
-            ok=True,
-            latency_ms=elapsed,
-            protocol_version=str(protocol_ver) if protocol_ver else None,
-            server_name_reported=(
-                str(server_info["name"]) if server_info.get("name") else None
-            ),
-            server_version=(
-                str(server_info["version"]) if server_info.get("version") else None
-            ),
-            tool_count=tool_count,
-            tool_names=tool_names,
-            tools=parsed_tools,
-            estimated_tokens=estimated_tokens,
-            stderr="\n".join(stderr_lines).strip() or None,
-        )
-    except Exception as exc:
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport="stdio",
-            ok=False,
-            latency_ms=(time.monotonic() - started) * 1000.0,
-            error=f"Handshake exception: {exc}",
-            stderr="\n".join(stderr_lines).strip() or None,
-        )
-    finally:
-        _terminate_process(proc)
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            try:
-                if stream:
-                    stream.close()
-            except Exception:
-                pass
+                self.proc.kill()
+            self.proc.wait(timeout=0.5)
+        for reader in self.workers:
+            reader.join(timeout=0.15)
 
 
-def probe_http_server(
-    client_id: str,
-    spec: ServerSpec,
-    *,
-    timeout: float = 8.0,
-) -> HandshakeResult:
-    """Probe an HTTP / SSE MCP server endpoint."""
-    started = time.monotonic()
-    url = (spec.url or "").strip()
-    if not url:
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport=spec.transport,
-            ok=False,
-            latency_ms=0.0,
-            error="Missing server URL.",
-        )
-
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-        **spec.headers,
-    }
-    payload = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "mcp-remedy", "version": __version__},
-            },
-        }
-    ).encode("utf-8")
-
-    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+def probe_server(client_id: str, spec: ServerSpec, *, timeout: float = 8.0) -> HandshakeResult:
+    start = time.monotonic()
+    result = HandshakeResult(spec.name, client_id, spec.transport, False, 0)
+    session = None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            elapsed = (time.monotonic() - started) * 1000.0
-            body = resp.read(65536).decode("utf-8", errors="replace")
-            server_name_rep = None
-            server_ver = None
-            protocol_ver = None
-            try:
-                data = json.loads(body)
-                if isinstance(data, dict) and isinstance(data.get("result"), dict):
-                    res = data["result"]
-                    protocol_ver = res.get("protocolVersion")
-                    info = res.get("serverInfo") or {}
-                    server_name_rep = info.get("name")
-                    server_ver = info.get("version")
-            except json.JSONDecodeError:
-                pass
-            return HandshakeResult(
-                server_name=spec.name,
-                client_id=client_id,
-                transport=spec.transport,
-                ok=True,
-                latency_ms=elapsed,
-                protocol_version=str(protocol_ver) if protocol_ver else None,
-                server_name_reported=str(server_name_rep) if server_name_rep else None,
-                server_version=str(server_ver) if server_ver else None,
-            )
-    except urllib.error.HTTPError as exc:
-        elapsed = (time.monotonic() - started) * 1000.0
-        # SSE endpoints may return 405 on POST when they expect GET
-        if exc.code == 405 and spec.transport == "sse":
-            return HandshakeResult(
-                server_name=spec.name,
-                client_id=client_id,
-                transport="sse",
-                ok=True,
-                latency_ms=elapsed,
-                error="Endpoint reachable (HTTP 405 on POST; expects GET SSE stream).",
-            )
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport=spec.transport,
-            ok=False,
-            latency_ms=elapsed,
-            error=f"HTTP {exc.code}: {exc.reason}",
-        )
-    except Exception as exc:
-        return HandshakeResult(
-            server_name=spec.name,
-            client_id=client_id,
-            transport=spec.transport,
-            ok=False,
-            latency_ms=(time.monotonic() - started) * 1000.0,
-            error=f"Connection failed: {exc}",
-        )
+        invalid = spec.invalid_fields()
+        if invalid:
+            raise ValueError("Invalid server fields: " + ", ".join(invalid))
+        if spec.transport == "stdio":
+            session = StdioTransport(spec, start + timeout)
+        elif spec.transport in ("http", "sse"):
+            session = HTTPTransport(spec, start + timeout)
+        else:
+            raise ValueError("Unsupported or unknown transport.")
+        handshake(session, result)
+        result.ok = True
+    except (
+        ValueError,
+        TypeError,
+        RuntimeError,
+        OverflowError,
+        OSError,
+        HTTPException,
+        subprocess.SubprocessError,
+    ) as exc:
+        result.error = str(exc) or type(exc).__name__
+    finally:
+        result.latency_ms = (time.monotonic() - start) * 1000
+        if session is not None:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                session.close()
+            if isinstance(session, StdioTransport):
+                result.stderr = "\n".join(list(session.errors)).strip() or None
+    return result
 
 
-def probe_server(
-    client_id: str,
-    spec: ServerSpec,
-    *,
-    timeout: float = 8.0,
-) -> HandshakeResult:
-    """Dispatch live probe based on server transport."""
-    if spec.transport == "stdio":
-        return probe_stdio_server(client_id, spec, timeout=timeout)
-    if spec.transport in ("http", "sse"):
-        return probe_http_server(client_id, spec, timeout=timeout)
-    return HandshakeResult(
-        server_name=spec.name,
-        client_id=client_id,
-        transport="unknown",
-        ok=False,
-        latency_ms=0.0,
-        error="Unsupported or unknown transport.",
-    )
+# Keep the v0.2 module entry points available to library callers.
+probe_stdio_server = probe_server
+probe_http_server = probe_server
+
+
+def probe_configs(
+    configs: list[ClientConfig], *, server: str | None, timeout: float, jobs: int
+) -> list[HandshakeResult]:
+    """Start at most jobs probes at once and report them in discovery order."""
+    tasks = [
+        (cfg, spec)
+        for cfg in configs
+        if not cfg.parse_error
+        for spec in cfg.servers.values()
+        if not spec.disabled and (server is None or server == spec.name)
+    ]
+
+    def run(pair: tuple[ClientConfig, ServerSpec]) -> HandshakeResult:
+        cfg, spec = pair
+        result = probe_server(cfg.client_id, spec, timeout=timeout)
+        result.config_path = str(cfg.path)
+        result.scope = cfg.scope
+        return result
+
+    if jobs == 1 or len(tasks) < 2:
+        return [run(pair) for pair in tasks]
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return list(pool.map(run, tasks))

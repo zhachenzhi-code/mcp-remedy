@@ -14,7 +14,7 @@ FAKE_SERVER = str(Path(__file__).with_name("fake_mcp_server.py"))
 
 
 class _MockMCPHandler(http.server.BaseHTTPRequestHandler):
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         _ = self.rfile.read(length)
         payload = json.dumps(

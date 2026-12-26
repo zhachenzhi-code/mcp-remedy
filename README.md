@@ -7,7 +7,7 @@
 
 [中文文档](README.zh-CN.md)
 
-**Diagnose, live-probe, auto-fix, audit, and sync MCP server configurations across AI coding clients — with first-class Windows diagnostics and zero runtime dependencies.**
+**Diagnose, live-probe, auto-fix, audit, and sync MCP server configurations across AI coding clients — with first-class Windows diagnostics and zero external runtime dependencies on Python 3.11+.**
 
 ![mcp-remedy terminal demo](docs/demo.svg)
 
@@ -18,19 +18,59 @@ If you use multiple AI coding tools (Claude Desktop, Claude Code, Cursor, VS Cod
 - Your MCP server crashes on startup, and the client only shows *"Connection closed"* without `stderr`.
 - You configured 8 servers in Cursor and now have to rewrite them in Claude Code or Codex TOML format.
 
-`mcp-remedy` solves all of these from one fast, zero-dependency CLI.
+Start with a static check, inspect the findings, then probe a trusted server or preview a fix.
+
+---
+
+## Try the 0.3 development build
+
+The commands below use the current checkout. The published 0.2.0 package does not include these flags.
+
+```bash
+uv run --no-project --with . mcp-remedy --version
+uv run --no-project --with . mcp-remedy scan --workspace-only .
+```
+
+For repeated use, install the checkout in a virtual environment with `pip install -e .`. Python 3.11+ uses only the standard library. Python 3.10 needs `tomli`.
+
+### Compare before syncing
+
+```bash
+mcp-remedy diff --from cursor --to codex
+mcp-remedy sync --from cursor --to codex --only filesystem --dry-run
+```
+
+`diff` reports servers present on just one side and the names of changed fields. It compares transport, command, arguments, environment, URL, headers, working directory, disabled state and Codex header references. Values stay out of the diff. Exit 1 means a difference or a parse failure. Inspect `differences` or `error` in the JSON output. Use paths for workspace files. Client IDs refer to global configs.
+
+`fix` and `sync` validate the proposed file before replacing it. They keep unrelated server entries and save a backup by default. Changed TOML tables may be reformatted and lose their internal comments. Some inline TOML layouts require manual editing. An explicit `--overwrite` replaces the selected definition and may discard client-specific options. Sync can copy literal credentials. Review the source and keep backups private. Operations on multiple files are independent.
+
+### Check a project and track tool costs
+
+```bash
+mcp-remedy check --workspace-only . --strict
+mcp-remedy check --file ./trusted.json --probe -j 4 --report report.html
+mcp-remedy audit --file ./trusted.json --snapshot before.json
+mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 --json
+```
+
+- `--workspace-only DIR` excludes global settings. `--workspace DIR` includes both. Paths are checked directly under that directory. For the shared `.mcp.json` file, all-client discovery checks it once under Claude Code.
+- Review configs before running `--probe` or `audit`. Both can start programs with your environment and contact remote endpoints using configured credentials. Static `check`, `scan` and `diff` do neither. Do not run live probes on untrusted contributions.
+- `-j` accepts 1–32 workers and defaults to one. Output follows discovery order. Servers advertising tools are queried across pages. A probe rejects responses larger than 4 MiB, more than 100 tool pages or more than 10,000 tools.
+- HTTP probes use configured headers and Codex environment references. They do not open OAuth login flows, follow redirects or implement every client's variable interpolation. Reports and JSON mask common credentials on a best-effort basis. Review every file before sharing.
+- An audit snapshot records client, scope, server and tool names and estimated token counts. It omits paths, arguments and descriptions. A snapshot needs a new JSON path and a complete audit. Compare the same selection each time. Counts are summed across selected configs, including duplicate tools. `--max-growth 200` fails only for growth above 200 tokens or other errors. Estimates are independent of a specific model tokenizer.
+- See [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [OpenCode configuration](https://opencode.ai/docs/mcp-servers/) and [Copilot CLI configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) for format details.
 
 ---
 
 ## Features
 
-- **Multi-Client Discovery (`scan`)**: Finds local and workspace MCP configs across **12 AI clients** automatically.
+- **Multi-Client Discovery (`scan`)**: Finds local and workspace MCP configs across **14 AI clients** automatically.
 - **Static + Windows-First Diagnostics (`check`)**:
   - JSON / JSONC / TOML syntax and schema validation
   - Executable resolution (`PATH`, relative paths, missing binaries)
   - Windows `npx` / `npm` / `pnpm` / `yarn` / `bunx` missing `cmd /c` wrapper check
   - Microsoft Store `WindowsApps` Python stub detection
-  - Non-ASCII & unquoted spaced-path warnings
+  - Non-ASCII path notices on Windows
   - Cross-client server config drift detection (`DUP001`)
   - Hardcoded plaintext API key / token detection in `env` and HTTP headers
 - **Real MCP Handshake Probe (`check --probe`)**:
@@ -41,7 +81,7 @@ If you use multiple AI coding tools (Claude Desktop, Claude Code, Cursor, VS Cod
   - Measures per-server and per-tool prompt token cost with ASCII share bars and a context budget grade (`A`–`D`)
   - Flags overly verbose tool schemas and duplicate tool names across servers (`TOOL001`)
 - **Safe Auto-Remediation (`fix`) & Rollback (`restore`)**:
-  - Automatically wraps Windows Node runners (`npx` -> `cmd /c npx`), replaces broken `WindowsApps` Python stubs when a real Python is installed, and normalizes malformed fields
+  - Automatically wraps Windows Node runners (`npx` -> `cmd /c npx`), replaces broken `WindowsApps` Python stubs when a real Python is installed, and trims command or URL whitespace
   - Always creates a timestamped backup (`.bak.<timestamp>`) before writing and supports `--dry-run`
   - List and roll back any backup cleanly with `mcp-remedy restore`
 - **Cross-Client Config Sync (`sync`)**:
@@ -56,11 +96,11 @@ If you use multiple AI coding tools (Claude Desktop, Claude Code, Cursor, VS Cod
 
 ## Quick Start
 
-### Run without installing (`uvx`)
+### Run the published version without installing (`uvx`)
 
 ```bash
 uvx mcp-remedy scan
-uvx mcp-remedy check --probe
+uvx mcp-remedy check
 ```
 
 ### Install with `uv` or `pip`
@@ -147,6 +187,8 @@ mcp-remedy restore --client cursor
 
 | Client ID | Name | Config Format | Default Locations |
 | --- | --- | --- | --- |
+| `opencode` | OpenCode | JSONC (`mcp.servers` or legacy `mcp`) | `~/.config/opencode/opencode.json[c]`, `<workspace>/[.opencode/]opencode.json[c]` |
+| `copilot` | GitHub Copilot CLI | JSON (`mcpServers`) | `~/.copilot/mcp-config.json` or `COPILOT_HOME`, `<workspace>/.github/mcp.json`, `<workspace>/.mcp.json` |
 | `claude-desktop` | Claude Desktop | JSON (`mcpServers`) | `%APPDATA%/Claude/claude_desktop_config.json`, `~/Library/Application Support/Claude/...`, `~/.config/Claude/...` |
 | `claude-code` | Claude Code | JSON (`mcpServers`) | `~/.claude.json`, `<workspace>/.mcp.json` |
 | `cursor` | Cursor | JSON (`mcpServers`) | `~/.cursor/mcp.json`, `<workspace>/.cursor/mcp.json` |
@@ -165,7 +207,7 @@ mcp-remedy restore --client cursor
 ## Exit Codes
 
 - `0`: All checks passed (or only info/warnings when `--strict` is not set).
-- `1`: One or more errors found (or warnings present with `--strict`).
+- `1` for diagnostic errors, incomplete audits, exceeded growth limits or configuration differences. Strict mode also flags check warnings, audit budget overruns and duplicate tool names.
 - `2`: Invalid CLI arguments or target file not found.
 
 ---

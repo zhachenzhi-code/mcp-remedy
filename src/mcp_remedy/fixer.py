@@ -5,18 +5,19 @@ from __future__ import annotations
 import copy
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from .diagnostics import (
-    WINDOWS_BATCH_RUNNERS,
     _is_cmd_wrapped,
     _resolve_command,
+    can_wrap_batch,
     find_real_python,
+    is_batch_runner,
     is_windowsapps_stub,
 )
 from .models import ClientConfig, FixAction, ServerSpec
-from .parsers import save_servers_to_config
+from .parsers import load_client_config, save_servers_to_config
 
 
 def plan_fixes(
@@ -37,6 +38,9 @@ def plan_fixes(
 
     for name, orig in cfg.servers.items():
         spec = copy.deepcopy(orig)
+        if spec.invalid_fields():
+            updated_servers[name] = spec
+            continue
 
         # 1. Trim whitespace around command
         if spec.command is not None and spec.command != spec.command.strip():
@@ -76,7 +80,8 @@ def plan_fixes(
             # 3. Wrap Windows batch runners with cmd /c
             if (
                 is_win
-                and cmd_base in WINDOWS_BATCH_RUNNERS
+                and is_batch_runner(spec.command)
+                and can_wrap_batch(spec.command, spec.args)
                 and not _is_cmd_wrapped(spec.command, spec.args)
             ):
                 before_val = {"command": spec.command, "args": list(spec.args)}
@@ -97,11 +102,9 @@ def plan_fixes(
 
             # 4. Replace WindowsApps Python alias stub with a real Python executable
             elif is_win and cmd_base.startswith("python"):
-                resolved = _resolve_command(spec.command, which_fn=which_fn)
+                resolved = _resolve_command(spec.command, which_fn=which_fn, cwd=spec.cwd)
                 if is_windowsapps_stub(resolved):
-                    real_py = find_real_python(
-                        platform=plat, home=home, which_fn=which_fn
-                    )
+                    real_py = find_real_python(platform=plat, home=home, which_fn=which_fn)
                     if real_py:
                         before = spec.command
                         spec.command = real_py
@@ -132,14 +135,20 @@ def apply_fixes(
     which_fn: Callable[[str], str | None] = shutil.which,
 ) -> tuple[list[FixAction], Path | None]:
     """Plan and optionally apply safe fixes to a ClientConfig."""
-    updated, actions = plan_fixes(
-        cfg, platform=platform, home=home, which_fn=which_fn
-    )
-    if not actions or dry_run:
+    updated, actions = plan_fixes(cfg, platform=platform, home=home, which_fn=which_fn)
+    if not actions:
         return actions, None
 
     backup_path = save_servers_to_config(
-        cfg.path, cfg.config_format, updated, backup=backup
+        cfg.path,
+        cfg.config_format,
+        updated,
+        backup=backup,
+        dry_run=dry_run,
+        revision=cfg.revision,
+        changes={a.server_name for a in actions},
+        fixing=True,
     )
-    cfg.servers = updated
+    if not dry_run:
+        load_client_config(cfg)
     return actions, backup_path

@@ -3,33 +3,29 @@
 from __future__ import annotations
 
 import html
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
 from .models import ClientConfig, DiagnosticIssue, HandshakeResult
+from .redaction import protected_values, redact_secrets, scrub
+from .storage import replace_file
 from .tokens import TokenAuditReport
 
-REDACT_PATTERNS = [
-    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b"),
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{12,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
-    re.compile(r"(Bearer\s+)\S{12,}", re.IGNORECASE),
+__all__ = [
+    "redact_secrets",
+    "render_html_report",
+    "render_markdown_report",
+    "validate_report_path",
+    "write_report",
 ]
 
 
-def redact_secrets(text: str) -> str:
-    """Mask common token/key formats before writing shareable reports."""
-    redacted = text
-    for pat in REDACT_PATTERNS:
-        if pat.groups:
-            redacted = pat.sub(r"\1***REDACTED***", redacted)
-        else:
-            redacted = pat.sub("***REDACTED***", redacted)
-    return redacted
+def _markdown(value: str, secrets: tuple[str, ...]) -> str:
+    escaped = html.escape(scrub(value, secrets), quote=False)
+    for char in ("|", chr(96), "[", "]"):
+        escaped = escaped.replace(char, f"&#{ord(char)};")
+    return " ".join(escaped.splitlines())
 
 
 def render_markdown_report(
@@ -39,6 +35,7 @@ def render_markdown_report(
     audit: TokenAuditReport | None = None,
 ) -> str:
     """Generate a redacted, GitHub-Issue-ready Markdown diagnostic report."""
+    secrets = protected_values(configs)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     err_count = sum(1 for i in issues if i.severity == "error") + sum(
         1 for p in probes if not p.ok
@@ -76,8 +73,10 @@ def render_markdown_report(
             ]
         )
         for i in issues:
-            srv = i.server_name or "-"
-            msg = redact_secrets(i.message).replace("|", "\\|")
+            srv = _markdown(i.server_name or "-", secrets)
+            msg = _markdown(i.message, secrets)
+            if i.suggestion:
+                msg += " " + _markdown(i.suggestion, secrets)
             lines.append(
                 f"| `{i.severity.upper()}` | `{i.code}` | `{i.client_id}` | `{srv}` | {msg} |"
             )
@@ -97,10 +96,11 @@ def render_markdown_report(
             note = (
                 f"{p.server_name_reported or ''} {p.server_version or ''}".strip()
                 if p.ok
-                else redact_secrets(p.error or "Failed")
-            ).replace("|", "\\|")
+                else p.error or "Failed"
+            )
+            note = _markdown(note, secrets)
             lines.append(
-                f"| `{status}` | `{p.client_id}` | `{p.server_name}` | `{p.transport}` | {p.latency_ms:.0f}ms | {tools_str} | {tok_str} | {note} |"
+                f"| `{status}` | `{p.client_id}` | `{_markdown(p.server_name, secrets)}` | `{p.transport}` | {p.latency_ms:.0f}ms | {tools_str} | {tok_str} | {note} |"
             )
 
     if audit and audit.total_servers > 0:
@@ -116,7 +116,7 @@ def render_markdown_report(
             lines.append("- Duplicate tool names detected:")
             for dup in audit.duplicate_tools:
                 lines.append(
-                    f"  - `{dup.tool_name}` exposed by {', '.join(f'`{s}`' for s in dup.servers)}"
+                    f"  - `{_markdown(dup.tool_name, secrets)}` exposed by {', '.join(f'`{_markdown(s, secrets)}`' for s in dup.servers)}"
                 )
 
     lines.append("")
@@ -130,22 +130,28 @@ def render_html_report(
     audit: TokenAuditReport | None = None,
 ) -> str:
     """Generate a self-contained, redacted dark-mode HTML diagnostic report."""
+    secrets = protected_values(configs)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     err_count = sum(1 for i in issues if i.severity == "error") + sum(
         1 for p in probes if not p.ok
     )
     warn_count = sum(1 for i in issues if i.severity == "warning")
-    e = html.escape
+
+    def e(value: str) -> str:
+        return html.escape(scrub(value, secrets))
 
     issue_rows = []
     for i in issues:
-        cls = "err" if i.severity == "error" else ("warn" if i.severity == "warning" else "info")
+        cls = (
+            "err" if i.severity == "error" else ("warn" if i.severity == "warning" else "info")
+        )
+        advice = f"<br><span class='muted'>{e(i.suggestion)}</span>" if i.suggestion else ""
         issue_rows.append(
             f"<tr><td><span class='badge {cls}'>{e(i.severity.upper())}</span></td>"
             f"<td><code>{e(i.code)}</code></td>"
             f"<td>{e(i.client_id)}</td>"
             f"<td>{e(i.server_name or '-')}</td>"
-            f"<td>{e(redact_secrets(i.message))}</td></tr>"
+            f"<td>{e(i.message)}{advice}</td></tr>"
         )
     issues_html = (
         "<table><thead><tr><th>Severity</th><th>Code</th><th>Client</th><th>Server</th><th>Message</th></tr></thead>"
@@ -161,7 +167,7 @@ def render_html_report(
         note = (
             f"{p.server_name_reported or ''} {p.server_version or ''}".strip()
             if p.ok
-            else redact_secrets(p.error or "Failed")
+            else p.error or "Failed"
         )
         probe_rows.append(
             f"<tr><td><span class='badge {cls}'>{badge}</span></td>"
@@ -191,6 +197,28 @@ def render_html_report(
             f"across <strong>{audit.total_tools}</strong> tool(s).</p>"
         )
 
+        rows = "".join(
+            f"<tr><td>{e(server.client_id)}/{e(server.scope)}</td><td>{e(server.server_name)}</td>"
+            f"<td>{server.tool_count}</td><td>{server.estimated_tokens:,}</td>"
+            f"<td><meter min='0' max='100' value='{server.share_pct:.2f}'></meter> {server.share_pct:.1f}%</td>"
+            f"<td>{', '.join(e(t.name) for t in server.heaviest_tools)}</td></tr>"
+            for server in audit.servers
+        )
+        audit_html += (
+            "<table><thead><tr><th>Client</th><th>Server</th><th>Tools</th><th>Est. tokens</th>"
+            "<th>Share</th><th>Largest tools</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>"
+        )
+        if audit.duplicate_tools:
+            audit_html += (
+                "<h3>Duplicate tool names</h3><ul>"
+                + "".join(
+                    f"<li><code>{e(dup.tool_name)}</code> &mdash; {e(', '.join(dup.servers))}</li>"
+                    for dup in audit.duplicate_tools
+                )
+                + "</ul>"
+            )
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -214,7 +242,14 @@ def render_html_report(
   .badge.err {{ background: #441c1f; color: #ff7b72; }}
   .badge.warn {{ background: #3f2f12; color: #e3b341; }}
   .badge.info {{ background: #132c44; color: #79c0ff; }}
-  .muted {{ color: #8b949e; }}
+  .muted {{ color: #a6b1bd; }}
+  td {{ overflow-wrap: anywhere; }}
+  meter {{ width: 5rem; }}
+  @media (max-width: 720px) {{
+    body {{ padding: 12px; }}
+    table {{ display: block; overflow-x: auto; }}
+    th, td {{ min-width: 6rem; }}
+  }}
 </style>
 </head>
 <body>
@@ -237,6 +272,15 @@ def render_html_report(
 """
 
 
+def validate_report_path(out_path: Path, configs: list[ClientConfig]) -> None:
+    if out_path.suffix.lower() not in (".md", ".html", ".htm"):
+        raise ValueError("Report must end in .md, .html or .htm.")
+    if any(cfg.path.resolve() == out_path.resolve() for cfg in configs):
+        raise ValueError("Report path must differ from the input config.")
+    if out_path.is_symlink() or out_path.is_dir():
+        raise ValueError("Report path must be a regular file.")
+
+
 def write_report(
     out_path: Path,
     configs: list[ClientConfig],
@@ -245,10 +289,11 @@ def write_report(
     audit: TokenAuditReport | None = None,
 ) -> Path:
     """Write a Markdown (.md) or HTML (.html/.htm) report inferred from file extension."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    validate_report_path(out_path, configs)
+    previous = out_path.read_bytes() if out_path.exists() else None
     if out_path.suffix.lower() in (".html", ".htm"):
         content = render_html_report(configs, issues, probes, audit)
     else:
         content = render_markdown_report(configs, issues, probes, audit)
-    out_path.write_text(content, encoding="utf-8")
+    replace_file(out_path, content.encode("utf-8"), previous=previous, backup=False)
     return out_path

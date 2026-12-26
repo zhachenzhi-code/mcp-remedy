@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Literal
 
@@ -14,6 +14,8 @@ ConfigFormat = Literal[
     "toml_codex",
     "json_zed_context_servers",
     "json_continue_mcp",
+    "json_opencode",
+    "json_copilot",
 ]
 
 
@@ -69,6 +71,37 @@ class ServerSpec:
     disabled: bool = False
     raw: dict[str, Any] = field(default_factory=dict)
 
+    def invalid_fields(self) -> list[str]:
+        """Detect lossy normalization before a probe or sync can use it."""
+        raw = self.raw
+        if "_invalid" in raw:
+            return ["entry"]
+        bad = []
+        command = raw.get("command")
+        nested = command if isinstance(command, dict) else {}
+        if isinstance(command, dict):
+            command = command.get("path") or command.get("command")
+        if "command" in raw and (not isinstance(command, str) or not command.strip()):
+            bad.append("command")
+        for field_name in ("url", "httpUrl", "serverUrl", "cwd"):
+            if field_name in raw and not isinstance(raw[field_name], str):
+                bad.append(field_name)
+        args = raw.get("args", nested.get("args", []))
+        if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+            bad.append("args")
+        for field_name in ("env", "headers", "http_headers", "env_http_headers"):
+            values = raw.get(field_name, nested.get(field_name, {}))
+            if not isinstance(values, dict) or not all(
+                isinstance(v, str) for v in values.values()
+            ):
+                bad.append(field_name)
+        for field_name in ("enabled", "disabled"):
+            if field_name in raw and not isinstance(raw[field_name], bool):
+                bad.append(field_name)
+        if self.url and self.command:
+            bad.append("command + url")
+        return bad
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
@@ -95,6 +128,7 @@ class ClientConfig:
     exists: bool = False
     servers: dict[str, ServerSpec] = field(default_factory=dict)
     parse_error: str | None = None
+    revision: str | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -145,9 +179,13 @@ class HandshakeResult:
     estimated_tokens: int = 0
     error: str | None = None
     stderr: str | None = None
+    config_path: str | None = None
+    pages: int = 0
+    scope: str = "custom"
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
+        # Do not deep-copy large, private input schemas just to discard them.
+        data = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "tools"}
         data["tools"] = [t.to_dict() for t in self.tools]
         return data
 

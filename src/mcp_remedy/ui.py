@@ -108,7 +108,12 @@ def format_check(
         cfg_issues = [
             i for i in issues if i.client_id == cfg.client_id and i.path == str(cfg.path)
         ]
-        cfg_probes = [p for p in probes if p.client_id == cfg.client_id]
+        cfg_probes = [
+            p
+            for p in probes
+            if p.client_id == cfg.client_id
+            and (p.config_path is None or p.config_path == str(cfg.path))
+        ]
 
         if not cfg_issues and not cfg_probes:
             if cfg.servers:
@@ -152,11 +157,9 @@ def format_check(
                             f"    {theme.red('[FAIL]')} {p.server_name} ({p.transport}) - {p.error}"
                         )
                         if p.stderr:
-                            first_lines = p.stderr.splitlines()[:4]
-                            for err_line in first_lines:
-                                lines.append(
-                                    f"      {theme.dim('stderr: ' + err_line)}"
-                                )
+                            last_lines = p.stderr.splitlines()[-4:]
+                            for err_line in last_lines:
+                                lines.append(f"      {theme.dim('stderr: ' + err_line)}")
         lines.append("")
 
     err_count = sum(1 for i in issues if i.severity == "error") + sum(
@@ -278,12 +281,10 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
         bar = _ascii_bar(srv.share_pct, width=18)
         lines.append(
             f"  {theme.cyan(srv.server_name):<24} {bar}  "
-            f"{srv.estimated_tokens:>6,} tok ({srv.share_pct:>4.1f}%)  [{srv.tool_count} tools, {srv.client_id}]"
+            f"{srv.estimated_tokens:>6,} tok ({srv.share_pct:>4.1f}%)  [{srv.tool_count} tools, {srv.client_id}/{srv.scope}]"
         )
         for tool in srv.heaviest_tools[:2]:
-            lines.append(
-                f"    {theme.dim(f'- {tool.name}: ~{tool.estimated_tokens:,} tok')}"
-            )
+            lines.append(f"    {theme.dim(f'- {tool.name}: ~{tool.estimated_tokens:,} tok')}")
 
     if report.heavy_tools:
         lines.append("")

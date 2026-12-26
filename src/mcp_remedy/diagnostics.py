@@ -6,11 +6,12 @@ import os
 import re
 import shutil
 import sys
-from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlparse
 
 from .models import ClientConfig, DiagnosticIssue, ServerSpec
+from .sync import changed_fields
 
 WINDOWS_BATCH_RUNNERS = {"npx", "npm", "pnpm", "pnpx", "yarn", "bunx"}
 
@@ -56,17 +57,18 @@ def find_real_python(
     if plat.startswith("win"):
         uv_py_dir = user_home / "AppData" / "Roaming" / "uv" / "python"
         if uv_py_dir.is_dir():
-            candidates = sorted(
-                uv_py_dir.glob("cpython-*/python.exe"), reverse=True
-            )
+            candidates = sorted(uv_py_dir.glob("cpython-*/python.exe"), reverse=True)
             for cand in candidates:
                 if cand.is_file():
                     return str(cand)
 
     # Check current interpreter if it is not a WindowsApps stub
-    if sys.executable and not is_windowsapps_stub(sys.executable):
-        if Path(sys.executable).is_file():
-            return sys.executable
+    if (
+        sys.executable
+        and not is_windowsapps_stub(sys.executable)
+        and Path(sys.executable).is_file()
+    ):
+        return sys.executable
 
     for name in ("python3", "python"):
         found = which_fn(name)
@@ -80,36 +82,51 @@ def _looks_like_plaintext_secret(key: str, value: str) -> bool:
     val = value.strip()
     if len(val) < 12:
         return False
-    if PLACEHOLDER_PATTERNS.match(val):
+    if PLACEHOLDER_PATTERNS.match(val) or re.fullmatch(
+        r"(?:Bearer )?\{env:[A-Za-z_][A-Za-z_0-9]*\}", val, re.IGNORECASE
+    ):
         return False
     for pattern in SECRET_VALUE_PATTERNS:
         if pattern.match(val):
             return True
-    if SECRET_KEY_PATTERNS.search(key) and len(val) >= 16 and not val.startswith("$"):
-        return True
-    return False
+    return bool(SECRET_KEY_PATTERNS.search(key) and len(val) >= 16 and not val.startswith("$"))
+
+
+def is_batch_runner(command: str) -> bool:
+    path = PureWindowsPath(command)
+    return path.stem.lower() in WINDOWS_BATCH_RUNNERS and path.suffix.lower() in (
+        "",
+        ".cmd",
+        ".bat",
+    )
+
+
+def can_wrap_batch(command: str, args: list[str]) -> bool:
+    # A literal argv becomes shell syntax under cmd.exe. Keep such edits manual.
+    return not any(re.search(r'[&|<>^%!()"\r\n]', arg) for arg in [command, *args])
 
 
 def _is_cmd_wrapped(command: str, args: list[str]) -> bool:
-    cmd_base = Path(command).name.lower()
-    return cmd_base in ("cmd", "cmd.exe") and any(
-        a.lower() == "/c" for a in args[:2]
-    )
+    cmd_base = PureWindowsPath(command).name.lower()
+    return cmd_base in ("cmd", "cmd.exe") and any(a.lower() == "/c" for a in args[:2])
 
 
 def _resolve_command(
     command: str,
     *,
     which_fn: Callable[[str], str | None] = shutil.which,
+    cwd: str | None = None,
 ) -> str | None:
     cmd = command.strip()
     if not cmd:
         return None
     expanded = os.path.expandvars(os.path.expanduser(cmd))
     p = Path(expanded)
-    if p.is_absolute() or os.sep in cmd or "/" in cmd:
+    if p.is_absolute() or os.sep in expanded or "/" in expanded:
+        if cwd and not p.is_absolute():
+            p = Path(os.path.expandvars(os.path.expanduser(cwd))) / p
         return str(p) if p.is_file() else None
-    return which_fn(cmd)
+    return which_fn(expanded)
 
 
 def diagnose_server(
@@ -138,6 +155,20 @@ def diagnose_server(
             )
         )
         return issues
+
+    bad_fields = spec.invalid_fields()
+    if bad_fields:
+        issues.append(
+            DiagnosticIssue(
+                code="MCP008",
+                severity="error",
+                client_id=cfg.client_id,
+                path=path_str,
+                server_name=spec.name,
+                message="Invalid server fields: " + ", ".join(bad_fields),
+                suggestion="Use a command or URL, string arguments in an array, string-valued env/headers and boolean flags.",
+            )
+        )
 
     if spec.disabled:
         issues.append(
@@ -200,7 +231,7 @@ def diagnose_server(
             # Windows npx/pnpm/bunx without cmd /c wrapper
             if (
                 is_win
-                and cmd_base in WINDOWS_BATCH_RUNNERS
+                and is_batch_runner(cmd_clean)
                 and not _is_cmd_wrapped(cmd_clean, spec.args)
             ):
                 issues.append(
@@ -214,12 +245,16 @@ def diagnose_server(
                         client_id=cfg.client_id,
                         path=path_str,
                         server_name=spec.name,
-                        suggestion=f'Wrap with command="cmd" and args=["/c", "{cmd_clean}", ...], or run `mcp-remedy fix`.',
-                        fixable=True,
+                        suggestion=(
+                            "Run mcp-remedy fix --dry-run to preview the cmd /c wrapper."
+                            if can_wrap_batch(cmd_clean, spec.args)
+                            else "Arguments contain shell metacharacters. Review them manually before invoking cmd.exe."
+                        ),
+                        fixable=can_wrap_batch(cmd_clean, spec.args) and not bad_fields,
                     )
                 )
 
-            resolved = _resolve_command(cmd_clean, which_fn=which_fn)
+            resolved = _resolve_command(cmd_clean, which_fn=which_fn, cwd=spec.cwd)
             if resolved is None:
                 issues.append(
                     DiagnosticIssue(
@@ -284,13 +319,24 @@ def diagnose_server(
     # HTTP / SSE diagnostics
     if spec.transport in ("http", "sse"):
         url = (spec.url or "").strip()
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        try:
+            parsed = urlparse(url)
+            valid = (
+                parsed.scheme in ("http", "https")
+                and parsed.hostname
+                and parsed.username is None
+                and not parsed.fragment
+                and parsed.port != 0
+                and not any(c.isspace() for c in url)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
             issues.append(
                 DiagnosticIssue(
                     code="MCP007",
                     severity="error",
-                    message=f"Invalid MCP server URL: {spec.url!r}",
+                    message="Invalid MCP URL, credentials in URL, or unsupported URL fragment.",
                     client_id=cfg.client_id,
                     path=path_str,
                     server_name=spec.name,
@@ -302,7 +348,7 @@ def diagnose_server(
                 DiagnosticIssue(
                     code="MCP012",
                     severity="warning",
-                    message=f"URL has leading/trailing whitespace: {spec.url!r}.",
+                    message="URL has leading/trailing whitespace.",
                     client_id=cfg.client_id,
                     path=path_str,
                     server_name=spec.name,
@@ -370,19 +416,8 @@ def diagnose_config(
         return issues
 
     for spec in cfg.servers.values():
-        issues.extend(
-            diagnose_server(cfg, spec, platform=platform, which_fn=which_fn)
-        )
+        issues.extend(diagnose_server(cfg, spec, platform=platform, which_fn=which_fn))
     return issues
-
-
-def _server_signature(spec: ServerSpec) -> tuple[str, str, tuple[str, ...], str]:
-    return (
-        spec.transport,
-        (spec.command or "").strip(),
-        tuple(spec.args),
-        (spec.url or "").strip(),
-    )
 
 
 def diagnose_drift(configs: list[ClientConfig]) -> list[DiagnosticIssue]:
@@ -400,18 +435,18 @@ def diagnose_drift(configs: list[ClientConfig]) -> list[DiagnosticIssue]:
     for name, entries in by_name.items():
         if len(entries) < 2:
             continue
-        sigs = {_server_signature(spec) for _, spec in entries}
-        if len(sigs) > 1:
-            client_labels = ", ".join(
-                f"{c.client_id}({c.scope})" for c, _ in entries
-            )
+        fields = sorted(
+            {key for _, spec in entries[1:] for key in changed_fields(entries[0][1], spec)}
+        )
+        if fields:
+            client_labels = ", ".join(f"{c.client_id}({c.scope})" for c, _ in entries)
             first_cfg = entries[0][0]
             issues.append(
                 DiagnosticIssue(
                     code="DUP001",
                     severity="warning",
                     message=(
-                        f"Server '{name}' has diverging definitions across clients: {client_labels}."
+                        f"Server '{name}' has diverging definitions across clients: {client_labels}. Fields: {', '.join(fields)}."
                     ),
                     client_id=first_cfg.client_id,
                     path=str(first_cfg.path),

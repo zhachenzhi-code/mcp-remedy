@@ -8,13 +8,13 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from mcp_remedy.backup import list_backups_for_config, restore_backup
+from mcp_remedy.backup import list_backups_for_config
 from mcp_remedy.cli import main
 from mcp_remedy.diagnostics import diagnose_drift
 from mcp_remedy.discovery import discover_configs
 from mcp_remedy.models import ClientConfig, HandshakeResult, ServerSpec, ToolSchema
 from mcp_remedy.parsers import load_client_config, save_servers_to_config
-from mcp_remedy.report import redact_secrets, render_html_report, render_markdown_report
+from mcp_remedy.report import redact_secrets
 from mcp_remedy.tokens import audit_probes
 
 FAKE_SERVER = str(Path(__file__).with_name("fake_mcp_server.py"))
@@ -43,14 +43,10 @@ class TestV02Features(unittest.TestCase):
                     env={"DEBUG": "1"},
                 )
             }
-            save_servers_to_config(
-                zed_path, "json_zed_context_servers", servers, backup=False
-            )
+            save_servers_to_config(zed_path, "json_zed_context_servers", servers, backup=False)
             zed_raw = json.loads(zed_path.read_text(encoding="utf-8"))
             self.assertEqual(zed_raw["theme"], "One Dark")
-            self.assertEqual(
-                zed_raw["context_servers"]["demo"]["command"]["path"], "uvx"
-            )
+            self.assertEqual(zed_raw["context_servers"]["demo"]["command"]["path"], "uvx")
 
             zed_cfg = ClientConfig(
                 client_id="zed",
@@ -65,9 +61,7 @@ class TestV02Features(unittest.TestCase):
             self.assertEqual(zed_cfg.servers["demo"].args, ["demo-mcp"])
 
             cont_path = root / ".continue" / "config.json"
-            save_servers_to_config(
-                cont_path, "json_continue_mcp", servers, backup=False
-            )
+            save_servers_to_config(cont_path, "json_continue_mcp", servers, backup=False)
             cont_cfg = ClientConfig(
                 client_id="continue",
                 client_name="Continue",
@@ -112,9 +106,7 @@ class TestV02Features(unittest.TestCase):
             zed_path.parent.mkdir(parents=True)
             zed_path.write_text(json.dumps({"context_servers": {}}), encoding="utf-8")
 
-            found = discover_configs(
-                platform="win32", home=home, env={"APPDATA": str(appdata)}
-            )
+            found = discover_configs(platform="win32", home=home, env={"APPDATA": str(appdata)})
             ids = {c.client_id for c in found}
             self.assertTrue({"cline", "roo-code", "zed"}.issubset(ids))
 
@@ -198,9 +190,7 @@ class TestV02Features(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            code, out = self._run_cli(
-                ["--no-color", "audit", "--file", str(cfg), "--json"]
-            )
+            code, out = self._run_cli(["--no-color", "audit", "--file", str(cfg), "--json"])
             self.assertEqual(code, 0, out)
             data = json.loads(out)
             self.assertEqual(data["audit"]["total_tools"], 2)

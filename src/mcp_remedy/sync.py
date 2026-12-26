@@ -6,7 +6,37 @@ import copy
 from pathlib import Path
 
 from .models import ClientConfig, ServerSpec, SyncAction
-from .parsers import save_servers_to_config
+from .parsers import load_client_config, save_servers_to_config
+
+
+def changed_fields(left: ServerSpec, right: ServerSpec) -> list[str]:
+    """Compare portable fields without ever returning their values."""
+    fields = [
+        key
+        for key in ("transport", "command", "args", "env", "url", "headers", "cwd", "disabled")
+        if getattr(left, key) != getattr(right, key)
+    ]
+    for key in ("env_http_headers", "bearer_token_env_var"):
+        if left.raw.get(key) != right.raw.get(key):
+            fields.append(key)
+    return fields
+
+
+def compare_configs(source: ClientConfig, target: ClientConfig) -> list[dict]:
+    differences = []
+    for name in sorted(source.servers.keys() | target.servers.keys()):
+        fields = []
+        if name not in target.servers:
+            status = "source_only"
+        elif name not in source.servers:
+            status = "target_only"
+        else:
+            fields = changed_fields(source.servers[name], target.servers[name])
+            if not fields:
+                continue
+            status = "changed"
+        differences.append({"server": name, "status": status, "fields": fields})
+    return differences
 
 
 def plan_sync(
@@ -19,6 +49,10 @@ def plan_sync(
     include_disabled: bool = False,
 ) -> tuple[dict[str, ServerSpec], list[SyncAction]]:
     """Build a merged server map and per-server action plan without writing to disk."""
+    if source.parse_error or (target.exists and target.parse_error):
+        raise ValueError("Cannot sync an unreadable configuration.")
+    if only is not None and (not only or only - source.servers.keys()):
+        raise ValueError("--only must select existing source servers.")
     merged: dict[str, ServerSpec] = {
         name: copy.deepcopy(spec) for name, spec in target.servers.items()
     }
@@ -42,11 +76,33 @@ def plan_sync(
             )
             continue
 
+        if (
+            spec.invalid_fields()
+            or spec.transport == "unknown"
+            or (spec.transport == "stdio" and not spec.command)
+            or (spec.transport != "stdio" and not spec.url)
+        ):
+            raise ValueError(f"Invalid source server: {name}. Run check before syncing.")
+        if (
+            (name not in merged or overwrite)
+            and spec.transport == "sse"
+            and target.config_format
+            in ("toml_codex", "json_zed_context_servers", "json_opencode")
+        ):
+            raise ValueError(f"Cannot preserve legacy SSE transport for {name} in this target.")
+        if (
+            (name not in merged or overwrite)
+            and target.config_format != "toml_codex"
+            and ("bearer_token_env_var" in spec.raw or "env_http_headers" in spec.raw)
+        ):
+            raise ValueError(
+                f"Cannot translate Codex environment header references for {name}. Configure authentication manually."
+            )
         if name not in merged:
             merged[name] = copy.deepcopy(spec)
-            actions.append(
-                SyncAction(server_name=name, action="add", reason="new in target")
-            )
+            actions.append(SyncAction(server_name=name, action="add", reason="new in target"))
+        elif not changed_fields(spec, merged[name]):
+            actions.append(SyncAction(name, "skip", "already in sync"))
         elif overwrite:
             merged[name] = copy.deepcopy(spec)
             actions.append(
@@ -87,12 +143,20 @@ def execute_sync(
         include_disabled=include_disabled,
     )
     has_changes = any(a.action in ("add", "update") for a in actions)
-    if dry_run or not has_changes:
+    if not has_changes:
         return actions, None
 
     backup_path = save_servers_to_config(
-        target.path, target.config_format, merged, backup=backup
+        target.path,
+        target.config_format,
+        merged,
+        backup=backup,
+        dry_run=dry_run,
+        changes={a.server_name for a in actions if a.action != "skip"},
+        revision=target.revision,
+        expect_missing=not target.exists,
     )
-    target.servers = merged
-    target.exists = True
+    if not dry_run:
+        target.exists = True
+        load_client_config(target)
     return actions, backup_path
