@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 540" width="880" height="540" role="img" aria-label="mcp-remedy terminal demo showing static Windows diagnostics, live MCP handshake probes, and context token audit">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#11161d"/>
+      <stop offset="100%" stop-color="#0b0f14"/>
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Window Frame -->
+  <rect x="16" y="12" width="848" height="512" rx="12" fill="url(#bg)" stroke="#26303d" stroke-width="1.2" filter="url(#shadow)"/>
+
+  <!-- Title Bar -->
+  <path d="M28 12 H852 A12 12 0 0 1 864 24 V46 H16 V24 A12 12 0 0 1 28 12 Z" fill="#171e27"/>
+  <line x1="16" y1="46" x2="864" y2="46" stroke="#26303d" stroke-width="1"/>
+  <circle cx="38" cy="29" r="5.5" fill="#ff5f56"/>
+  <circle cx="58" cy="29" r="5.5" fill="#ffbd2e"/>
+  <circle cx="78" cy="29" r="5.5" fill="#27c93f"/>
+  <text x="440" y="33" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5">mcp-remedy v0.2.0 — PowerShell / Terminal</text>
+
+  <!-- Terminal Body -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', monospace" font-size="12.5">
+    <!-- Command 1 -->
+    <text x="36" y="74"><tspan fill="#56d364">$</tspan> <tspan fill="#e6edf3" font-weight="600">mcp-remedy check --probe</tspan></text>
+
+    <text x="36" y="98" fill="#e6edf3" font-weight="700">MCP Remedy Diagnostic Report</text>
+
+    <!-- Client 1 -->
+    <text x="36" y="124" fill="#e6edf3" font-weight="600">Claude Desktop (claude-desktop) - %APPDATA%\Claude\claude_desktop_config.json</text>
+    <text x="48" y="144">
+      <tspan fill="#e3b341">[WARN WIN001]</tspan>
+      <tspan fill="#e6edf3"> filesystem: Windows clients often fail to spawn 'npx' directly</tspan>
+      <tspan fill="#56d364"> (fixable)</tspan>
+    </text>
+    <text x="72" y="162" fill="#8b949e">-&gt; Wrap with command="cmd" and args=["/c", "npx", ...], or run `mcp-remedy fix`.</text>
+
+    <text x="48" y="184">
+      <tspan fill="#ff7b72">[ERR  WIN002]</tspan>
+      <tspan fill="#e6edf3"> local-py: 'python' resolves to Microsoft Store WindowsApps stub</tspan>
+      <tspan fill="#56d364"> (fixable)</tspan>
+    </text>
+    <text x="72" y="202" fill="#8b949e">-&gt; Point 'command' to a real Python executable (e.g. uv / python.org).</text>
+
+    <text x="48" y="226" fill="#c9d1d9">Live Handshake Probes:</text>
+    <text x="64" y="246">
+      <tspan fill="#56d364">[PASS]</tspan>
+      <tspan fill="#e6edf3"> github (stdio) - 184ms, 26 tool(s), ~3,420 tok, github-mcp v1.4.0</tspan>
+    </text>
+    <text x="64" y="266">
+      <tspan fill="#56d364">[PASS]</tspan>
+      <tspan fill="#e6edf3"> postgres (http) - 92ms, 6 tool(s), ~680 tok, pg-mcp v0.8.2</tspan>
+    </text>
+    <text x="64" y="286">
+      <tspan fill="#ff7b72">[FAIL]</tspan>
+      <tspan fill="#e6edf3"> local-py (stdio) - Process exited prematurely with code 1</tspan>
+    </text>
+    <text x="82" y="304" fill="#8b949e">stderr: ModuleNotFoundError: No module named 'mcp' (wrong venv)</text>
+
+    <text x="36" y="328">
+      <tspan fill="#e6edf3" font-weight="700">Summary: </tspan>
+      <tspan fill="#ff7b72">2 error(s)</tspan><tspan fill="#e6edf3">, </tspan>
+      <tspan fill="#e3b341">1 warning(s)</tspan><tspan fill="#e6edf3">, 0 info</tspan>
+    </text>
+    <text x="36" y="348" fill="#58a6ff">Tip: 2 issue(s) can be fixed automatically with `mcp-remedy fix --dry-run`.</text>
+
+    <!-- Divider -->
+    <line x1="36" y1="366" x2="844" y2="366" stroke="#212a36" stroke-width="1"/>
+
+    <!-- Command 2 -->
+    <text x="36" y="390"><tspan fill="#56d364">$</tspan> <tspan fill="#e6edf3" font-weight="600">mcp-remedy audit --budget 8000</tspan></text>
+
+    <text x="36" y="414">
+      <tspan fill="#c9d1d9">Grade: </tspan><tspan fill="#56d364" font-weight="700">B</tspan>
+      <tspan fill="#8b949e">  |  </tspan>
+      <tspan fill="#c9d1d9">Total: </tspan><tspan fill="#e6edf3" font-weight="700">4,820</tspan>
+      <tspan fill="#c9d1d9"> / 8,000 est. tokens  |  39 tool(s) across 3 server(s)</tspan>
+    </text>
+
+    <text x="48" y="440">
+      <tspan fill="#58a6ff">github     </tspan>
+      <tspan fill="#56d364">[##############----]</tspan>
+      <tspan fill="#e6edf3">   3,420 tok (71.0%)  [26 tools, claude-desktop]</tspan>
+    </text>
+    <text x="48" y="460">
+      <tspan fill="#58a6ff">filesystem </tspan>
+      <tspan fill="#56d364">[###---------------]</tspan>
+      <tspan fill="#e6edf3">     720 tok (14.9%)  [ 7 tools, cursor]</tspan>
+    </text>
+    <text x="48" y="480">
+      <tspan fill="#58a6ff">postgres   </tspan>
+      <tspan fill="#56d364">[###---------------]</tspan>
+      <tspan fill="#e6edf3">     680 tok (14.1%)  [ 6 tools, claude-desktop]</tspan>
+    </text>
+    <text x="48" y="504">
+      <tspan fill="#e3b341">[TOOL001]</tspan>
+      <tspan fill="#c9d1d9"> 'search_files' exposed by: claude-desktop:github, cursor:filesystem</tspan>
+    </text>
+  </g>
+</svg>

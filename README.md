@@ -1,12 +1,15 @@
 # mcp-remedy
 
 [![CI](https://github.com/zhachenzhi-code/mcp-remedy/actions/workflows/ci.yml/badge.svg)](https://github.com/zhachenzhi-code/mcp-remedy/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/mcp-remedy.svg)](https://pypi.org/project/mcp-remedy/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
 
 [中文文档](README.zh-CN.md)
 
-**Diagnose, live-probe, auto-fix, and sync MCP server configurations across AI coding clients — with first-class Windows diagnostics and zero runtime dependencies.**
+**Diagnose, live-probe, auto-fix, audit, and sync MCP server configurations across AI coding clients — with first-class Windows diagnostics and zero runtime dependencies.**
+
+![mcp-remedy terminal demo](docs/demo.svg)
 
 If you use multiple AI coding tools (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Codex CLI, Gemini CLI, Antigravity), you have probably hit silent MCP failures:
 - `npx` works in your terminal, but fails silently inside a desktop client on Windows without `cmd /c`.
