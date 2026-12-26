@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-remedy"
-version = "0.3.0"
+version = "0.4.0"
 description = "Diagnose, compare, live-probe, audit, fix, and sync MCP server configurations across AI coding clients (Windows-first, cross-platform)."
 readme = "README.md"
 license = "MIT"
@@ -57,6 +57,9 @@ Changelog = "https://github.com/zhachenzhi-code/mcp-remedy/blob/main/CHANGELOG.m
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 96
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

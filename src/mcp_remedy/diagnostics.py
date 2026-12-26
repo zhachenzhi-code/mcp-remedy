@@ -8,8 +8,9 @@ import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
-from urllib.parse import urlparse
 
+from . import rules
+from .endpoints import valid_http_url
 from .models import ClientConfig, DiagnosticIssue, ServerSpec
 from .sync import changed_fields
 
@@ -83,7 +84,9 @@ def _looks_like_plaintext_secret(key: str, value: str) -> bool:
     if len(val) < 12:
         return False
     if PLACEHOLDER_PATTERNS.match(val) or re.fullmatch(
-        r"(?:Bearer )?\{env:[A-Za-z_][A-Za-z_0-9]*\}", val, re.IGNORECASE
+        r"(?:(?:Bearer|Basic) )?(?:\$\{(?:env:)?|\{env:)[A-Za-z_][A-Za-z_0-9]*\}",
+        val,
+        re.IGNORECASE,
     ):
         return False
     for pattern in SECRET_VALUE_PATTERNS:
@@ -103,7 +106,11 @@ def is_batch_runner(command: str) -> bool:
 
 def can_wrap_batch(command: str, args: list[str]) -> bool:
     # A literal argv becomes shell syntax under cmd.exe. Keep such edits manual.
-    return not any(re.search(r'[&|<>^%!()"\r\n]', arg) for arg in [command, *args])
+    # cmd /c can strip the first and last quote across a spaced executable
+    # and a quoted argument. Leave that layout for manual configuration.
+    return not any(ch.isspace() for ch in command) and not any(
+        re.search(r'[&|<>^%!()"\x00-\x1f]', arg) for arg in [command, *args]
+    )
 
 
 def _is_cmd_wrapped(command: str, args: list[str]) -> bool:
@@ -144,9 +151,7 @@ def diagnose_server(
 
     if "_invalid" in spec.raw:
         issues.append(
-            DiagnosticIssue(
-                code="MCP002",
-                severity="error",
+            rules.MCP002.issue(
                 message="Server entry must be an object/table.",
                 client_id=cfg.client_id,
                 path=path_str,
@@ -159,9 +164,7 @@ def diagnose_server(
     bad_fields = spec.invalid_fields()
     if bad_fields:
         issues.append(
-            DiagnosticIssue(
-                code="MCP008",
-                severity="error",
+            rules.MCP008.issue(
                 client_id=cfg.client_id,
                 path=path_str,
                 server_name=spec.name,
@@ -172,9 +175,7 @@ def diagnose_server(
 
     if spec.disabled:
         issues.append(
-            DiagnosticIssue(
-                code="MCP010",
-                severity="info",
+            rules.MCP010.issue(
                 message="Server is currently disabled.",
                 client_id=cfg.client_id,
                 path=path_str,
@@ -184,9 +185,7 @@ def diagnose_server(
 
     if spec.transport == "unknown":
         issues.append(
-            DiagnosticIssue(
-                code="MCP003",
-                severity="error",
+            rules.MCP003.issue(
                 message="Server has neither 'command' (stdio) nor 'url' (HTTP/SSE).",
                 client_id=cfg.client_id,
                 path=path_str,
@@ -200,9 +199,7 @@ def diagnose_server(
     if spec.transport == "stdio":
         if not spec.command or not spec.command.strip():
             issues.append(
-                DiagnosticIssue(
-                    code="MCP004",
-                    severity="error",
+                rules.MCP004.issue(
                     message="Stdio server has an empty 'command'.",
                     client_id=cfg.client_id,
                     path=path_str,
@@ -213,20 +210,18 @@ def diagnose_server(
             raw_cmd = spec.command
             if raw_cmd != raw_cmd.strip():
                 issues.append(
-                    DiagnosticIssue(
-                        code="MCP011",
-                        severity="warning",
+                    rules.MCP011.issue(
+                        fixable=not bad_fields,
                         message=f"Command has leading/trailing whitespace: {raw_cmd!r}.",
                         client_id=cfg.client_id,
                         path=path_str,
                         server_name=spec.name,
                         suggestion="Trim whitespace around the command string.",
-                        fixable=True,
                     )
                 )
 
             cmd_clean = raw_cmd.strip()
-            cmd_base = Path(cmd_clean).stem.lower()
+            cmd_base = PureWindowsPath(cmd_clean).stem.lower()
 
             # Windows npx/pnpm/bunx without cmd /c wrapper
             if (
@@ -235,9 +230,7 @@ def diagnose_server(
                 and not _is_cmd_wrapped(cmd_clean, spec.args)
             ):
                 issues.append(
-                    DiagnosticIssue(
-                        code="WIN001",
-                        severity="warning",
+                    rules.WIN001.issue(
                         message=(
                             f"Windows desktop clients often fail to spawn '{cmd_clean}' "
                             "directly because it is a .cmd batch shim."
@@ -248,7 +241,7 @@ def diagnose_server(
                         suggestion=(
                             "Run mcp-remedy fix --dry-run to preview the cmd /c wrapper."
                             if can_wrap_batch(cmd_clean, spec.args)
-                            else "Arguments contain shell metacharacters. Review them manually before invoking cmd.exe."
+                            else "Review shell syntax or a spaced runner path manually before invoking cmd.exe."
                         ),
                         fixable=can_wrap_batch(cmd_clean, spec.args) and not bad_fields,
                     )
@@ -257,9 +250,7 @@ def diagnose_server(
             resolved = _resolve_command(cmd_clean, which_fn=which_fn, cwd=spec.cwd)
             if resolved is None:
                 issues.append(
-                    DiagnosticIssue(
-                        code="MCP005",
-                        severity="error",
+                    rules.MCP005.issue(
                         message=f"Command '{cmd_clean}' was not found on PATH or at the specified path.",
                         client_id=cfg.client_id,
                         path=path_str,
@@ -270,9 +261,8 @@ def diagnose_server(
             else:
                 if is_win and is_windowsapps_stub(resolved) and cmd_base.startswith("python"):
                     issues.append(
-                        DiagnosticIssue(
-                            code="WIN002",
-                            severity="error",
+                        rules.WIN002.issue(
+                            fixable=not bad_fields,
                             message=(
                                 f"'{cmd_clean}' resolves to Microsoft Store alias stub ({resolved}), "
                                 "which often fails with OS error 1920 or opens the Store."
@@ -281,7 +271,6 @@ def diagnose_server(
                             path=path_str,
                             server_name=spec.name,
                             suggestion="Point 'command' to a real Python executable (e.g. from uv or python.org), or run `mcp-remedy fix`.",
-                            fixable=True,
                         )
                     )
 
@@ -291,9 +280,7 @@ def diagnose_server(
                 path_candidates.append(spec.cwd)
             if is_win and any(not p.isascii() for p in path_candidates):
                 issues.append(
-                    DiagnosticIssue(
-                        code="WIN003",
-                        severity="info",
+                    rules.WIN003.issue(
                         message="Command or arguments contain non-ASCII characters; ensure UTF-8 encoding (PYTHONUTF8=1 / chcp 65001) if startup fails.",
                         client_id=cfg.client_id,
                         path=path_str,
@@ -305,9 +292,7 @@ def diagnose_server(
             cwd_path = Path(os.path.expandvars(os.path.expanduser(spec.cwd)))
             if not cwd_path.is_dir():
                 issues.append(
-                    DiagnosticIssue(
-                        code="MCP006",
-                        severity="error",
+                    rules.MCP006.issue(
                         message=f"Working directory 'cwd' does not exist: {spec.cwd}",
                         client_id=cfg.client_id,
                         path=path_str,
@@ -319,23 +304,9 @@ def diagnose_server(
     # HTTP / SSE diagnostics
     if spec.transport in ("http", "sse"):
         url = (spec.url or "").strip()
-        try:
-            parsed = urlparse(url)
-            valid = (
-                parsed.scheme in ("http", "https")
-                and parsed.hostname
-                and parsed.username is None
-                and not parsed.fragment
-                and parsed.port != 0
-                and not any(c.isspace() for c in url)
-            )
-        except ValueError:
-            valid = False
-        if not valid:
+        if not valid_http_url(url):
             issues.append(
-                DiagnosticIssue(
-                    code="MCP007",
-                    severity="error",
+                rules.MCP007.issue(
                     message="Invalid MCP URL, credentials in URL, or unsupported URL fragment.",
                     client_id=cfg.client_id,
                     path=path_str,
@@ -345,15 +316,13 @@ def diagnose_server(
             )
         elif spec.url and spec.url != url:
             issues.append(
-                DiagnosticIssue(
-                    code="MCP012",
-                    severity="warning",
+                rules.MCP012.issue(
+                    fixable=not bad_fields,
                     message="URL has leading/trailing whitespace.",
                     client_id=cfg.client_id,
                     path=path_str,
                     server_name=spec.name,
                     suggestion="Trim whitespace around the URL.",
-                    fixable=True,
                 )
             )
 
@@ -361,9 +330,7 @@ def diagnose_server(
     for env_key, env_val in spec.env.items():
         if _looks_like_plaintext_secret(env_key, env_val):
             issues.append(
-                DiagnosticIssue(
-                    code="SEC001",
-                    severity="warning",
+                rules.SEC001.issue(
                     message=f"Environment variable '{env_key}' appears to contain a hardcoded secret.",
                     client_id=cfg.client_id,
                     path=path_str,
@@ -375,9 +342,7 @@ def diagnose_server(
     for hdr_key, hdr_val in spec.headers.items():
         if _looks_like_plaintext_secret(hdr_key, hdr_val):
             issues.append(
-                DiagnosticIssue(
-                    code="SEC002",
-                    severity="warning",
+                rules.SEC002.issue(
                     message=f"HTTP header '{hdr_key}' appears to contain a hardcoded token/secret.",
                     client_id=cfg.client_id,
                     path=path_str,
@@ -400,9 +365,7 @@ def diagnose_config(
     if cfg.parse_error:
         is_perm = cfg.parse_error.startswith("Permission denied")
         issues.append(
-            DiagnosticIssue(
-                code="MCP000" if is_perm else "MCP001",
-                severity="error",
+            (rules.MCP000 if is_perm else rules.MCP001).issue(
                 message=cfg.parse_error,
                 client_id=cfg.client_id,
                 path=str(cfg.path),
@@ -417,6 +380,13 @@ def diagnose_config(
 
     for spec in cfg.servers.values():
         issues.extend(diagnose_server(cfg, spec, platform=platform, which_fn=which_fn))
+    return issues
+
+
+def diagnose_configs(configs: list[ClientConfig]) -> list[DiagnosticIssue]:
+    """Run static checks in discovery order, then compare enabled definitions."""
+    issues = [issue for config in configs for issue in diagnose_config(config)]
+    issues.extend(diagnose_drift(configs))
     return issues
 
 
@@ -442,9 +412,7 @@ def diagnose_drift(configs: list[ClientConfig]) -> list[DiagnosticIssue]:
             client_labels = ", ".join(f"{c.client_id}({c.scope})" for c, _ in entries)
             first_cfg = entries[0][0]
             issues.append(
-                DiagnosticIssue(
-                    code="DUP001",
-                    severity="warning",
+                rules.DUP001.issue(
                     message=(
                         f"Server '{name}' has diverging definitions across clients: {client_labels}. Fields: {', '.join(fields)}."
                     ),

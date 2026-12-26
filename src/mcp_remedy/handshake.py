@@ -13,9 +13,12 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
+from pathlib import PureWindowsPath
 from typing import Any, BinaryIO
 
+from .diagnostics import can_wrap_batch, is_batch_runner
 from .http_transport import HTTPTransport
+from .jsonc import strict_loads
 from .models import ClientConfig, HandshakeResult, ServerSpec
 from .protocol import MAX_MESSAGE, MCP_PROTOCOL_VERSION, handshake, remaining
 
@@ -26,6 +29,22 @@ __all__ = [
     "probe_server",
     "probe_stdio_server",
 ]
+
+
+def _windows_argv(command: str, args: list[str]) -> list[str]:
+    path = PureWindowsPath(command)
+    # Windows may dispatch a batch file through cmd even with shell=False.
+    shell = path.name.lower() in ("cmd", "cmd.exe")
+    batch = path.suffix.lower() in (".bat", ".cmd") or is_batch_runner(command)
+    if (shell or batch) and not can_wrap_batch(command, args):
+        raise ValueError(
+            "Unsafe Windows shell arguments or batch path. Use a native executable."
+        )
+    if shell:
+        for i, arg in enumerate(args[:-1]):
+            if arg.lower() in ("/c", "/k") and not can_wrap_batch(args[i + 1], []):
+                raise ValueError("Ambiguous Windows shell command. Use a native executable.")
+    return [command, *args]
 
 
 class StdioTransport:
@@ -40,8 +59,14 @@ class StdioTransport:
         self.outgoing: queue.Queue[bytes | None] = queue.Queue()
         self.errors: deque[str] = deque(maxlen=40)
         self.stop = threading.Event()
+        command = os.path.expanduser(command)
+        argv = _windows_argv(command, spec.args) if os.name == "nt" else [command, *spec.args]
+        self.job = None
+        if os.name == "nt":
+            from .windows_job import WindowsJob
+
         self.proc = subprocess.Popen(
-            [os.path.expanduser(command), *spec.args],
+            argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -50,14 +75,23 @@ class StdioTransport:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             start_new_session=os.name == "posix",
         )
-        assert self.proc.stdout and self.proc.stderr and self.proc.stdin
-        self.workers = [
-            threading.Thread(target=self._write, args=(self.proc.stdin,), daemon=True),
-            threading.Thread(target=self._read, args=(self.proc.stdout, False), daemon=True),
-            threading.Thread(target=self._read, args=(self.proc.stderr, True), daemon=True),
-        ]
-        for thread in self.workers:
-            thread.start()
+        self.workers = []
+        try:
+            if os.name == "nt":
+                self.job = WindowsJob(self.proc)
+            assert self.proc.stdout and self.proc.stderr and self.proc.stdin
+            for target, args in (
+                (self._write, (self.proc.stdin,)),
+                (self._read, (self.proc.stdout, False)),
+                (self._read, (self.proc.stderr, True)),
+            ):
+                thread = threading.Thread(target=target, args=args, daemon=True)
+                thread.start()
+                self.workers.append(thread)
+        except BaseException:
+            # The caller has no session to close if thread startup fails.
+            self.close()
+            raise
 
     def _write(self, stream: BinaryIO) -> None:
         # A peer can stop reading mid-page. Keep pipe writes off the deadline thread.
@@ -104,7 +138,7 @@ class StdioTransport:
             if len(raw) > MAX_MESSAGE:
                 raise ValueError(f"{method}: response too large")
             try:
-                data = json.loads(raw)
+                data = strict_loads(raw.decode("utf-8-sig"))
             except (ValueError, UnicodeError):
                 noisy = True
                 continue
@@ -119,26 +153,32 @@ class StdioTransport:
         self.stop.set()
         self.outgoing.put(None)
         # Deliver the initialized notification even for servers with no tools.
-        self.workers[0].join(timeout=0.05)
-        if self.proc.poll() is None:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                self.proc.wait(timeout=0.05)
+        if self.workers:
+            self.workers[0].join(timeout=0.05)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.proc.wait(timeout=0.05)
         if os.name == "posix":
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(self.proc.pid, signal.SIGTERM)
-        elif self.proc.poll() is None:
-            self.proc.terminate()
-        try:
-            self.proc.wait(timeout=0.25)
-        except subprocess.TimeoutExpired:
-            if os.name == "posix":
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(self.proc.pid, signal.SIGKILL)
-            else:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(timeout=0.25)
+            # The leader can exit while a descendant still holds the pipes open.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.proc.pid, signal.SIGKILL)
+        else:
+            if self.job:
+                with contextlib.suppress(OSError):
+                    self.job.close()
+            if self.proc.poll() is None:
                 self.proc.kill()
-            self.proc.wait(timeout=0.5)
-        for reader in self.workers:
-            reader.join(timeout=0.15)
+        self.proc.wait()
+        for worker in self.workers:
+            worker.join(timeout=0.5)
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr)[
+            len(self.workers) :
+        ]:
+            if stream:
+                stream.close()
 
 
 def probe_server(client_id: str, spec: ServerSpec, *, timeout: float = 8.0) -> HandshakeResult:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterator
 from pathlib import Path
 
 from .models import ClientConfig, ServerSpec, SyncAction
@@ -39,6 +40,39 @@ def compare_configs(source: ClientConfig, target: ClientConfig) -> list[dict]:
     return differences
 
 
+def selected_servers(
+    source: ClientConfig,
+    *,
+    only: set[str] | None = None,
+    exclude: set[str] | None = None,
+    include_disabled: bool = False,
+) -> Iterator[tuple[ServerSpec, str | None]]:
+    """Share selection and lossless source validation between export and sync."""
+    if source.parse_error:
+        raise ValueError("Cannot read source configuration.")
+    if only is not None and (not only or only - source.servers.keys()):
+        raise ValueError("--only must select existing source servers.")
+
+    for name, spec in source.servers.items():
+        if only is not None and name not in only:
+            continue
+        if exclude is not None and name in exclude:
+            yield spec, "excluded by --exclude"
+            continue
+        if spec.disabled and not include_disabled:
+            yield spec, "disabled in source (use --include-disabled to sync)"
+            continue
+
+        if (
+            spec.invalid_fields()
+            or spec.transport == "unknown"
+            or (spec.transport == "stdio" and not spec.command)
+            or (spec.transport != "stdio" and not spec.url)
+        ):
+            raise ValueError(f"Invalid source server: {name}. Run check before syncing.")
+        yield spec, None
+
+
 def plan_sync(
     source: ClientConfig,
     target: ClientConfig,
@@ -51,38 +85,15 @@ def plan_sync(
     """Build a merged server map and per-server action plan without writing to disk."""
     if source.parse_error or (target.exists and target.parse_error):
         raise ValueError("Cannot sync an unreadable configuration.")
-    if only is not None and (not only or only - source.servers.keys()):
-        raise ValueError("--only must select existing source servers.")
-    merged: dict[str, ServerSpec] = {
-        name: copy.deepcopy(spec) for name, spec in target.servers.items()
-    }
+    merged = copy.deepcopy(target.servers)
     actions: list[SyncAction] = []
-
-    for name, spec in source.servers.items():
-        if only is not None and name not in only:
+    for spec, reason in selected_servers(
+        source, only=only, exclude=exclude, include_disabled=include_disabled
+    ):
+        name = spec.name
+        if reason:
+            actions.append(SyncAction(name, "skip", reason))
             continue
-        if exclude is not None and name in exclude:
-            actions.append(
-                SyncAction(server_name=name, action="skip", reason="excluded by --exclude")
-            )
-            continue
-        if spec.disabled and not include_disabled:
-            actions.append(
-                SyncAction(
-                    server_name=name,
-                    action="skip",
-                    reason="disabled in source (use --include-disabled to sync)",
-                )
-            )
-            continue
-
-        if (
-            spec.invalid_fields()
-            or spec.transport == "unknown"
-            or (spec.transport == "stdio" and not spec.command)
-            or (spec.transport != "stdio" and not spec.url)
-        ):
-            raise ValueError(f"Invalid source server: {name}. Run check before syncing.")
         if (
             (name not in merged or overwrite)
             and spec.transport == "sse"

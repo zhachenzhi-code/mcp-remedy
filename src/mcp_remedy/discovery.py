@@ -30,6 +30,9 @@ CLIENT_REGISTRY: dict[str, ClientDescriptor] = {
     "codex": ClientDescriptor("codex", "Codex CLI", "toml_codex"),
     "gemini-cli": ClientDescriptor("gemini-cli", "Gemini CLI", "json_mcp_servers"),
     "antigravity": ClientDescriptor("antigravity", "Antigravity", "json_mcp_servers"),
+    "trae": ClientDescriptor("trae", "Trae", "json_mcp_servers"),
+    "amazon-q": ClientDescriptor("amazon-q", "Amazon Q CLI", "json_mcp_servers"),
+    "kiro": ClientDescriptor("kiro", "Kiro", "json_mcp_servers"),
     "cline": ClientDescriptor("cline", "Cline (VS Code)", "json_mcp_servers"),
     "roo-code": ClientDescriptor("roo-code", "Roo Code (VS Code)", "json_mcp_servers"),
     "zed": ClientDescriptor("zed", "Zed", "json_zed_context_servers"),
@@ -46,8 +49,13 @@ def _default_global_paths(
     user_home = home or Path.home()
     env_map = env if env is not None else dict(os.environ)
 
-    appdata = Path(env_map.get("APPDATA", str(user_home / "AppData" / "Roaming")))
-    xdg_config = Path(env_map.get("XDG_CONFIG_HOME", str(user_home / ".config")))
+    def location(key: str, default: Path) -> Path:
+        # Empty or relative overrides must never redirect global writes into a repo.
+        path = Path(env_map.get(key, ""))
+        return path if path.is_absolute() else default
+
+    appdata = location("APPDATA", user_home / "AppData" / "Roaming")
+    xdg_config = location("XDG_CONFIG_HOME", user_home / ".config")
 
     if plat.startswith("win"):
         claude_desktop = appdata / "Claude" / "claude_desktop_config.json"
@@ -74,15 +82,13 @@ def _default_global_paths(
     roo_config = (
         vscode_global_storage / "rooveterinaryinc.roo-cline" / "settings" / "mcp_settings.json"
     )
-    codex_home = Path(env_map.get("CODEX_HOME", str(user_home / ".codex")))
+    codex_home = location("CODEX_HOME", user_home / ".codex")
 
     return {
         "opencode": [
             xdg_config / "opencode" / name for name in ("opencode.jsonc", "opencode.json")
         ],
-        "copilot": [
-            Path(env_map.get("COPILOT_HOME", str(user_home / ".copilot"))) / "mcp-config.json"
-        ],
+        "copilot": [location("COPILOT_HOME", user_home / ".copilot") / "mcp-config.json"],
         "claude-desktop": [claude_desktop],
         "claude-code": [user_home / ".claude.json"],
         "cursor": [user_home / ".cursor" / "mcp.json"],
@@ -90,7 +96,16 @@ def _default_global_paths(
         "windsurf": [user_home / ".codeium" / "windsurf" / "mcp_config.json"],
         "codex": [codex_home / "config.toml"],
         "gemini-cli": [user_home / ".gemini" / "settings.json"],
-        "antigravity": [user_home / ".gemini" / "antigravity" / "mcp_config.json"],
+        "antigravity": [
+            user_home / ".gemini" / folder / "mcp_config.json"
+            for folder in ("antigravity", "config")
+        ],
+        "trae": [
+            vscode_user_dir.parents[1] / "Trae" / "User" / "mcp.json",
+            user_home / ".trae" / "mcp.json",
+        ],
+        "amazon-q": [user_home / ".aws" / "amazonq" / "mcp.json"],
+        "kiro": [user_home / ".kiro" / "settings" / "mcp.json"],
         "cline": [cline_config],
         "roo-code": [roo_config],
         "zed": [zed_config],
@@ -109,6 +124,8 @@ def _workspace_paths(workspace: Path) -> dict[str, list[Path]]:
         "claude-code": [workspace / ".mcp.json"],
         "cursor": [workspace / ".cursor" / "mcp.json"],
         "vscode": [workspace / ".vscode" / "mcp.json"],
+        "trae": [workspace / ".trae" / "mcp.json"],
+        "kiro": [workspace / ".kiro" / "settings" / "mcp.json"],
     }
 
 
@@ -131,10 +148,23 @@ def get_primary_config_path(
     return (existing or paths)[0], desc.config_format, desc.client_name
 
 
+def resolve_endpoint(value: str) -> ClientConfig:
+    """Resolve a global client ID or a user-supplied file, including new targets."""
+    if value not in CLIENT_REGISTRY:
+        return load_custom_config(Path(value))
+    path, fmt, name = get_primary_config_path(value)
+    cfg = ClientConfig(value, name, path, fmt, exists=path.is_file())
+    return load_client_config(cfg) if cfg.exists else cfg
+
+
 def infer_config_format(path: Path) -> ConfigFormat:
     """Guess MCP config format from filename and extension."""
     name = path.name.lower()
     parts_lower = [p.lower() for p in path.parts]
+    if name == "mcp.json" and path.parent.name.lower() in (".trae", ".cursor", "amazonq"):
+        return "json_mcp_servers"
+    if name == "mcp.json" and parts_lower[-3:-1] == [".kiro", "settings"]:
+        return "json_mcp_servers"
     if name in ("opencode.json", "opencode.jsonc"):
         return "json_opencode"
     if name == "mcp-config.json" or (
@@ -143,11 +173,13 @@ def infer_config_format(path: Path) -> ConfigFormat:
         return "json_copilot"
     if path.suffix.lower() == ".toml":
         return "toml_codex"
-    if "zed" in parts_lower and name == "settings.json":
+    if path.parent.name.lower() in ("zed", ".zed") and name == "settings.json":
         return "json_zed_context_servers"
-    if ".continue" in parts_lower and name == "config.json":
+    if path.parent.name.lower() == ".continue" and name == "config.json":
         return "json_continue_mcp"
-    if ".vscode" in parts_lower or (name == "mcp.json" and "code" in parts_lower):
+    if path.parent.name.lower() == ".vscode" or (
+        name == "mcp.json" and parts_lower[-3:-1] == ["code", "user"]
+    ):
         return "json_vscode_servers"
     return "json_mcp_servers"
 
@@ -174,7 +206,10 @@ def discover_configs(
     global_map = (
         {} if workspace_only else _default_global_paths(platform=platform, home=home, env=env)
     )
-    ws_map = _workspace_paths(workspace.resolve()) if workspace else {}
+    root = workspace.expanduser().resolve() if workspace else None
+    if root and not root.is_dir():
+        raise ValueError(f"Workspace directory not found: {root}")
+    ws_map = _workspace_paths(root) if root else {}
 
     results: list[ClientConfig] = []
     seen_paths: set[str] = set()
@@ -184,6 +219,8 @@ def discover_configs(
         if key in seen_paths:
             return
         seen_paths.add(key)
+        if scope == "workspace" and root and not path.resolve().is_relative_to(root):
+            raise ValueError(f"Workspace config resolves outside the workspace: {path}")
         exists = path.is_file()
         if not exists and not include_missing:
             return

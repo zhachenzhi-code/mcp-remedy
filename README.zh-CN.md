@@ -22,16 +22,107 @@
 
 ---
 
-## 试用 0.3 开发版
+## v0.4.0 核心新功能
 
-在本仓库的根目录运行以下命令。PyPI 上的 0.2.0 尚未包含这些新参数。
+可直接通过 PyPI 免安装运行（Python 3.11 及以上只用标准库，3.10 需要 `tomli`）：
 
 ```bash
-uv run --no-project --with . mcp-remedy --version
-uv run --no-project --with . mcp-remedy scan --workspace-only .
+uvx mcp-remedy --version
+uvx mcp-remedy rules WIN001
+uvx mcp-remedy matrix --workspace .
 ```
 
-要多次使用，可以在虚拟环境里运行 `pip install -e .`。Python 3.11 及以上只用标准库，3.10 需要 `tomli`。
+### 查询内置诊断规则字典（`rules`）
+
+```bash
+mcp-remedy rules
+mcp-remedy rules WIN001
+mcp-remedy rules --json
+```
+
+列出全部 20 条诊断规则（`MCP000`–`MCP012`、`WIN001`–`WIN003`、`SEC001`–`SEC002`、`DUP001`、`TOOL001`、`PROBE001`）的严重级别、自动修复能力、成因说明、修复建议与前后示例，同时在 `mcp-remedy serve`（`list_rules` 工具）和 SARIF 2.1.0 报告中复用。
+
+### 从离线模板添加服务
+
+```bash
+mcp-remedy templates --json
+mcp-remedy add filesystem --to cursor --name docs --arg /absolute/path/to/docs --dry-run
+mcp-remedy add memory --to .vscode/mcp.json --env MEMORY_FILE_PATH=notes.jsonl
+mcp-remedy add github --to codex --json
+```
+
+`templates` 列出服务用途、传输方式和所需环境变量。内置模板包括 `filesystem`、`github`、`fetch`、`memory`、`postgres`、`sqlite`、`playwright`、`sequential-thinking`、`brave-search` 和 `context7`。生成配置时无需联网。之后启动服务时，`npx`、`uvx` 或 Docker 可能下载依赖，请先检查命令。[SQLite 参考实现已归档](https://github.com/modelcontextprotocol/servers-archived)。
+
+用 `--name` 指定别名，重复使用 `--arg` 和 `--env KEY=VALUE` 可逐项添加参数和环境变量。以短横线开头的参数可写成 `--arg=--flag`。用 `--arg` 为 filesystem 指定允许访问的目录，或为 SQLite 指定数据库文件。省略路径会保留 `${MCP_ROOT}` 或 `${SQLITE_DB_PATH}`。凭据默认使用占位符，直接传入 `--env` 的明文会写入配置，也可能留在命令历史中。Windows 下会自动为 `npx` 等批处理命令添加 `cmd /c`，遇到不安全的 shell 元字符时拒绝包装。可用 `--raw-command` 保留原命令。
+
+### 迁移服务配置
+
+```bash
+mcp-remedy export --from cursor -o profile.json --only docs,github
+mcp-remedy import profile.json --to codex --only docs --dry-run
+mcp-remedy import profile.json --to codex --only docs
+```
+
+`export` 写入新的 JSON 文件，包含 `schema_version: 1`、按服务名索引的 `servers` 和排序后的 `required_env`。用逗号分隔 `--only` 和 `--exclude` 的服务名。默认跳过已禁用的服务，加 `--include-disabled` 可导出并在导入时保留禁用状态。
+
+默认把识别出的敏感环境变量值、HTTP 凭据、含密钥的参数和带凭据的 URL 替换成 `${VAR_NAME}`。**分享前请检查文件**，尤其是自定义参数、路径和名称。`--include-secrets` 会导出明文。例如，名为 `remote` 的服务若在 URL 中包含用户凭据或查询参数，整个 URL 会替换为 `${REMOTE_URL}`。导入时会先校验所有服务，再读取目标配置，即使使用 `--only` 也一样。导入保留占位符，不读取本机密钥。启动服务前，请按目标客户端的变量语法或密钥管理方式配置凭据。外部配置包可能指定可执行命令，导入前请先审核。
+
+`add` 和 `import` 复用 `sync` 的校验、原子写入和 JSONC 注释保留机制。默认跳过同名服务，用 `--overwrite` 可替换。用 `--dry-run` 预览，`--no-backup` 跳过已有目标文件的备份，`--json` 输出机器可读结果。若发现多个全局配置，请指定文件路径。
+
+### 对比各客户端的服务配置
+
+```bash
+mcp-remedy matrix
+mcp-remedy matrix --workspace .
+mcp-remedy matrix --workspace-only . --json
+mcp-remedy matrix --workspace . --workspace-only --client cursor
+```
+
+```text
+Server      cursor  vscode
+----------  ------  --------
+filesystem  ok      -
+github      drift   drift
+memory      ok      disabled
+```
+
+每行对应一个服务名。`ok` 表示定义结构有效，且与其他已启用的有效同名配置一致。可迁移字段有差异时，所有参与对比的同名配置都会标记为 `drift`。`disabled` 表示已禁用，不参与对比。`-` 表示缺失，`err` 表示定义无效或文件无法解析。此命令不会启动服务。用 `diff` 查看差异字段，用 `check` 排查具体问题。
+
+`--workspace` 同时检查全局和项目配置。执行 `matrix` 时，单独使用 `--workspace-only` 会采用 `--workspace` 指定的目录，未指定时使用当前目录。同一客户端有多个配置时，列名附带作用域，必要时再加序号。JSON 包含列名列表 `clients`、行列表 `rows`（每行含 `server` 和按列名索引的 `cells`），以及无法读取的列名列表 `errors`。矩阵生成成功时退出码为 0，即使存在差异或错误单元格。
+
+### 启用命令行补全
+
+在当前终端运行对应的命令即可补全子命令、选项、全部 17 个客户端 ID 和 10 个模板名。生成器只输出脚本，不修改终端配置文件。
+
+```bash
+# Bash
+source <(mcp-remedy completion bash)
+
+# Zsh
+autoload -Uz compinit && compinit
+source <(mcp-remedy completion zsh)
+```
+
+```powershell
+# PowerShell
+mcp-remedy completion powershell | Out-String | Invoke-Expression
+```
+
+### 作为 MCP 服务运行
+
+在可信客户端中启动 `mcp-remedy serve` 或 `python -m mcp_remedy serve`。使用 `mcpServers` 的客户端可合并以下配置。
+
+```json
+{
+  "mcpServers": {
+    "remedy": { "command": "mcp-remedy", "args": ["serve"] }
+  }
+}
+```
+
+服务通过标准输入输出收发逐行 JSON-RPC 消息，提供六个工具，均不写入配置。只读工具 `server_matrix` 返回与 `matrix --json` 相同的数据。它和 `scan_configs`、`check_configs`、`audit_tokens` 和 `list_backups` 接受可选的 `client` 和 `workspace`。传入 `{"workspace_only":"/path/to/repo"}` 可只查项目配置。`diff_configs` 接受 `source` 和 `target`，可传客户端 ID 或文件路径，返回变更字段名。
+
+`check_configs` 默认静态检查。**仅对可信配置批准实时探测**。设置 `probe` 为 true 或调用 `audit_tokens` 可能启动程序或访问远端。两者均可指定 `timeout`（秒）和 `jobs`，审计还支持 `budget` 和 `heavy_threshold`。
 
 ### 先比较再同步
 
@@ -48,12 +139,14 @@ mcp-remedy sync --from cursor --to codex --only filesystem --dry-run
 
 ```bash
 mcp-remedy check --workspace-only . --strict
+mcp-remedy check --workspace-only . --report findings.sarif
 mcp-remedy check --file ./trusted.json --probe -j 4 --report report.html
 mcp-remedy audit --file ./trusted.json --snapshot before.json
 mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 --json
 ```
 
-- `--workspace-only DIR` 只查指定目录下的项目配置。`--workspace DIR` 同时查全局配置。扫描所有客户端时，Claude Code 和 Copilot 共用的 `.mcp.json` 只处理一次，列在 Claude Code 下。
+- 从仓库根目录运行可生成相对路径。即使检查退出码为 1，也可把 `findings.sarif` 上传到 [GitHub Code Scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)。SARIF 2.1.0 报告会脱敏静态诊断和探测失败信息，仍保留文件路径。
+- `--workspace-only DIR` 只查指定目录下的项目配置。`--workspace DIR` 同时查全局配置。项目配置链接若指向项目目录之外，扫描会拒绝读取。扫描所有客户端时，Claude Code 和 Copilot 共用的 `.mcp.json` 只处理一次，列在 Claude Code 下。
 - `check --probe` 和 `audit` 都可能启动程序、继承当前环境变量，并携带配置中的凭据联系远端。请先用 `scan`、静态 `check` 或 `diff` 检查配置。避免在未审核的外部贡献上运行实时探测。
 - `-j` 接受 1 到 32，默认串行。结果保留发现顺序。对声明有工具的服务，会逐页获取工具。单条响应上限 4 MiB，每个服务最多 100 页、10,000 个工具。
 - HTTP 探测支持静态请求头和 Codex 环境变量引用。不会弹出 OAuth 登录、跟随重定向或模拟所有客户端的变量展开规则。报告和 JSON 会遮盖常见凭据，外发前仍需人工检查。
@@ -63,14 +156,14 @@ mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 -
 ### 退出码
 
 - `0` 表示完成且未触发失败条件。
-- `1` 表示检查出错、审计不完整、增长超限或存在配置差异。`--strict` 还会将检查警告、审计超预算或重名工具视为失败。
+- `1` 表示检查出错、审计不完整、增长超限或 `diff` 发现配置差异。`--strict` 还会将检查警告、审计超预算或重名工具视为失败。
 - `2` 表示参数、路径或操作有误。
 
 ---
 
 ## 核心特性
 
-- **多客户端自动发现（`scan`）**：一键扫描本机与当前工作区下 **14 款主流 AI 客户端**的 MCP 配置文件。
+- **多客户端自动发现（`scan`）** 支持扫描本机与当前工作区下 **17 款 AI 客户端**的 MCP 配置文件。
 - **静态体检 + Windows 专属规则（`check`）**：
   - 校验 JSON / JSONC / TOML 配置语法与字段结构
   - 检查可执行文件是否在 `PATH` 或指定路径存在
@@ -93,7 +186,7 @@ mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 -
   - 自动转换配置结构（`mcpServers` JSON <-> VS Code `servers` <-> Codex TOML <-> Zed `context_servers` <-> Continue MCP 列表）
   - 支持 `--dry-run` 差异预览、`--only` 按名称筛选、`--overwrite` 覆盖模式及自动备份
 - **脱敏诊断报告导出（`check --report`）**：
-  - 支持导出自动打码敏感 Token 的 `.md`（适合贴 GitHub Issue）或独立暗色 `.html` 排障报告。
+  - 支持导出自动脱敏的 Markdown、独立 HTML 或 SARIF 2.1.0 报告。
 
 ---
 
@@ -166,7 +259,10 @@ mcp-remedy restore --client cursor
 | `windsurf` | Windsurf | JSON (`mcpServers`) | `~/.codeium/windsurf/mcp_config.json` |
 | `codex` | Codex CLI | TOML (`[mcp_servers.*]`) | `~/.codex/config.toml` |
 | `gemini-cli` | Gemini CLI | JSON (`mcpServers`) | `~/.gemini/settings.json` |
-| `antigravity` | Antigravity | JSON (`mcpServers`) | `~/.gemini/antigravity/mcp_config.json` |
+| `antigravity` | Antigravity | JSON (`mcpServers`) | `~/.gemini/antigravity/mcp_config.json`、`~/.gemini/config/mcp_config.json` |
+| `trae` | Trae | JSON (`mcpServers`) | %APPDATA%、macOS Application Support 或 XDG 配置目录下的 `Trae/User/mcp.json`、`~/.trae/mcp.json`、`<workspace>/.trae/mcp.json` |
+| `amazon-q` | Amazon Q CLI | JSON (`mcpServers`) | `~/.aws/amazonq/mcp.json` |
+| `kiro` | Kiro | JSON (`mcpServers`) | `~/.kiro/settings/mcp.json`、`<workspace>/.kiro/settings/mcp.json` |
 | `cline` | Cline (VS Code) | JSON (`mcpServers`) | `Code/User/globalStorage/saoudrizwan.claude-dev/...` |
 | `roo-code` | Roo Code (VS Code) | JSON (`mcpServers`) | `Code/User/globalStorage/rooveterinaryinc.roo-cline/...` |
 | `zed` | Zed | JSON (`context_servers`) | `%APPDATA%/Zed/settings.json` / `~/.config/zed/settings.json` |

@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .models import BackupEntry, ClientConfig
-from .storage import replace_file
+from .storage import replace_file, validate_file_path
 
 
 def _sort_key(entry: BackupEntry) -> tuple[str, int]:
@@ -17,6 +17,7 @@ def _sort_key(entry: BackupEntry) -> tuple[str, int]:
 
 def list_backups_for_config(cfg: ClientConfig) -> list[BackupEntry]:
     """List timestamped `.bak.*` files beside a single ClientConfig, newest first."""
+    validate_file_path(cfg.path)
     parent = cfg.path.parent
     if not parent.is_dir():
         return []
@@ -30,7 +31,11 @@ def list_backups_for_config(cfg: ClientConfig) -> list[BackupEntry]:
             continue
         if not re.fullmatch(r"\d{8}-\d{6}(?:\.\d+)?", candidate.name[len(prefix) :]):
             continue
-        stat = candidate.stat()
+        try:
+            validate_file_path(candidate)
+            stat = candidate.stat()
+        except (ValueError, FileNotFoundError):
+            continue
         mtime = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
         entries.append(
             BackupEntry(
@@ -69,6 +74,10 @@ def restore_backup(
     snapshot_current: bool = True,
 ) -> Path | None:
     """Restore `entry.backup_path` onto `entry.original_path` safely."""
+    validate_file_path(entry.backup_path)
+    validate_file_path(entry.original_path)
+    if entry.original_path.exists() and entry.backup_path.samefile(entry.original_path):
+        raise ValueError("Backup and restore target must differ.")
     if not entry.backup_path.is_file():
         raise FileNotFoundError(f"Backup file not found: {entry.backup_path}")
     if dry_run:

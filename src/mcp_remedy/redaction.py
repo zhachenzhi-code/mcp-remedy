@@ -10,24 +10,37 @@ from urllib.parse import parse_qsl, urlsplit
 from .models import ClientConfig
 
 MASK = "***REDACTED***"
-_KEY = r"(?:[\w-]*?(?:api[-_]?key|access[-_]?key|token|password|passwd|secret|authorization|cookie|private[-_]?key|signature)|sig|key|auth)"
-SECRET_KEY = re.compile(_KEY + "$", re.IGNORECASE)
-_FLAG = re.compile(r"--?" + _KEY + r"$", re.IGNORECASE)
+_KEY = (
+    r"(?:[\w-]*?(?:api[-_]?key|access[-_]?key|token|password|passwd|secret|authorization|"
+    r"cookie|private[-_]?key|signature|credentials?|database_ur[il]|connection_string)|"
+    r"(?:[\w-]*[-_])?(?:sig|key|auth|pwd|bearer|pat|dsn|session))"
+)
+# Include suffixed keys such as SERVICE_TOKEN_2 and CLIENT_SECRET_VALUE.
+_SENSITIVE = _KEY + r"(?:[-_][\w-]+)?"
+SECRET_KEY = re.compile(_SENSITIVE + "$", re.IGNORECASE)
+SECRET_FLAG = re.compile(r"--?" + _SENSITIVE + r"$", re.IGNORECASE)
 _TOKEN = re.compile(
     r"\b(?:sk-[\w-]{12,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{12,}|AIza[\w-]{20,})"
 )
 _AUTH = re.compile(r"\b((?:Bearer|Basic)\s+)[^\s,'\";<>]+", re.IGNORECASE)
-_USERINFO = re.compile(r"(\b[a-z][\w+.-]*://)[^/\s?#@]+@", re.IGNORECASE)
+_USERINFO = re.compile(r"(\b[a-z][\w+.-]*://)[^/\s?#]+@", re.IGNORECASE)
 _QUERY = re.compile(r"([?&][^?&=\s#]+?=)[^&#\s'\"<>]+")
 _ASSIGNMENT = re.compile(
     r"(\b"
-    + _KEY
+    + _SENSITIVE
     + r"""["']?\s*[:=]\s*|--?"""
-    + _KEY
+    + _SENSITIVE
     + r"""\s+)(?:"[^"]*"|'[^']*'|(?:(?:Bearer|Basic)\s+)?[^\s,;'"}]+)""",
     re.IGNORECASE,
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1a\x1c-\x1f\x7f-\x9f]")
+
+
+def tool_error_message(exc: Exception) -> str:
+    """Exception messages can contain unlabeled credentials, even in paths."""
+    if isinstance(exc, (ValueError, OSError)):
+        return "Check the workspace or configuration paths and syntax."
+    return f"Tool failed. Private error details: {MASK}"
 
 
 def redact_secrets(text: str) -> str:
@@ -62,7 +75,7 @@ def protected_values(configs: list[ClientConfig]) -> tuple[str, ...]:
                     pass
             for idx, arg in enumerate(spec.args):
                 key, sep, value = arg.partition("=")
-                if _FLAG.fullmatch(key):
+                if SECRET_FLAG.fullmatch(key):
                     if sep:
                         values.add(value)
                     elif idx + 1 < len(spec.args):
@@ -86,10 +99,17 @@ def scrub(value: Any, secrets: tuple[str, ...] = ()) -> Any:
     if isinstance(value, dict):
         return {k: scrub(v, secrets) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [
-            MASK
-            if i and isinstance(value[i - 1], str) and _FLAG.fullmatch(value[i - 1])
-            else scrub(item, secrets)
-            for i, item in enumerate(value)
-        ]
+        result = []
+        for i, item in enumerate(value):
+            if i and isinstance(value[i - 1], str) and SECRET_FLAG.fullmatch(value[i - 1]):
+                result.append(MASK)
+            elif (
+                isinstance(item, str)
+                and "=" in item
+                and SECRET_FLAG.fullmatch(item.partition("=")[0])
+            ):
+                result.append(item.partition("=")[0] + "=" + MASK)
+            else:
+                result.append(scrub(item, secrets))
+        return result
     return value

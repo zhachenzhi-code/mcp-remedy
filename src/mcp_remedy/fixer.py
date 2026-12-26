@@ -6,8 +6,9 @@ import copy
 import shutil
 import sys
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
+from . import rules
 from .diagnostics import (
     _is_cmd_wrapped,
     _resolve_command,
@@ -15,6 +16,7 @@ from .diagnostics import (
     find_real_python,
     is_batch_runner,
     is_windowsapps_stub,
+    valid_http_url,
 )
 from .models import ClientConfig, FixAction, ServerSpec
 from .parsers import load_client_config, save_servers_to_config
@@ -48,7 +50,7 @@ def plan_fixes(
             spec.command = spec.command.strip()
             actions.append(
                 FixAction(
-                    code="MCP011",
+                    code=rules.MCP011.code,
                     client_id=cfg.client_id,
                     path=str(cfg.path),
                     server_name=name,
@@ -59,12 +61,16 @@ def plan_fixes(
             )
 
         # 2. Trim whitespace around URL
-        if spec.url is not None and spec.url != spec.url.strip():
+        if (
+            spec.url is not None
+            and spec.url != spec.url.strip()
+            and valid_http_url(spec.url.strip())
+        ):
             before = spec.url
             spec.url = spec.url.strip()
             actions.append(
                 FixAction(
-                    code="MCP012",
+                    code=rules.MCP012.code,
                     client_id=cfg.client_id,
                     path=str(cfg.path),
                     server_name=name,
@@ -75,7 +81,7 @@ def plan_fixes(
             )
 
         if spec.transport == "stdio" and spec.command:
-            cmd_base = Path(spec.command).stem.lower()
+            cmd_base = PureWindowsPath(spec.command).stem.lower()
 
             # 3. Wrap Windows batch runners with cmd /c
             if (
@@ -90,7 +96,7 @@ def plan_fixes(
                 after_val = {"command": spec.command, "args": list(spec.args)}
                 actions.append(
                     FixAction(
-                        code="WIN001",
+                        code=rules.WIN001.code,
                         client_id=cfg.client_id,
                         path=str(cfg.path),
                         server_name=name,
@@ -110,7 +116,7 @@ def plan_fixes(
                         spec.command = real_py
                         actions.append(
                             FixAction(
-                                code="WIN002",
+                                code=rules.WIN002.code,
                                 client_id=cfg.client_id,
                                 path=str(cfg.path),
                                 server_name=name,

@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-27
+
+### Added
+- `rules [CODE]` built-in offline diagnostic rule catalog (and `list_rules` MCP tool) with rationale, remediation, examples, fuzzy typo suggestions, and rich SARIF driver rule metadata.
+- `matrix` compares server definitions across clients, with table and JSON output. The `server_matrix` MCP tool provides the same read-only comparison.
+- `completion bash|zsh|powershell` generates standalone completions for all commands, flags, 17 clients, 10 templates, and all 20 diagnostic rule codes.
+- `serve` exposes `list_rules`, `scan_configs`, `check_configs`, `audit_tokens`, `diff_configs`, `list_backups`, and `server_matrix` over JSON-RPC stdio. Live probes can launch configured programs and contact remote endpoints.
+- `templates` lists ten offline definitions. `add` scaffolds them with optional aliases, arguments, environment settings and Windows batch wrapping.
+- `export` and `import` move versioned JSON profiles between client layouts. Export uses credential placeholders and records `required_env` by default. `--include-secrets` explicitly retains plaintext.
+- Discovery now covers Trae, Amazon Q CLI, Kiro and Antigravity's `~/.gemini/config/mcp_config.json` (17 clients total). Trae and Kiro support workspace discovery.
+- `check --report findings.sarif` writes redacted SARIF 2.1.0 findings for GitHub Code Scanning.
+- Strict endpoint authority/origin validation (`endpoints.py`) and Windows Job Object descendant process cleanup (`windows_job.py`) for stdio probes.
+
+### Changed
+- `serve` handles mixed JSON-RPC batches, ignores blank lines and notifications, and masks tool exceptions without breaking the stream.
+- Bundle exports replace credential-bearing URLs and sensitive argument values with placeholders. Imports validate all entries before opening the target.
+- `add` suggests close template names and checks the same destination constraints during previews and writes across seven layouts.
+- Workspace discovery rejects config links outside the workspace. Empty or relative global config directory overrides fall back to home defaults.
+- SARIF findings reference indexed rules and escape literal braces in messages.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

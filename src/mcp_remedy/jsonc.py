@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -46,20 +47,37 @@ def strip_jsonc(text: str) -> str:
     return "".join(chars)
 
 
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name, value in pairs:
         if name in result:
-            raise ValueError(f"Duplicate JSON key: {name!r}")
+            raise ValueError("Duplicate JSON key.")
         result[name] = value
     return result
+
+
+def _finite_number(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("Invalid JSON number.")
+    return number
+
+
+def strict_loads(text: str) -> Any:
+    """Reject duplicate properties and non-finite numbers on wire and profile inputs."""
+    return json.loads(
+        text,
+        object_pairs_hook=unique_object,
+        parse_float=_finite_number,
+        parse_constant=_finite_number,
+    )
 
 
 def loads(text: str) -> dict[str, Any]:
     cleaned = strip_jsonc(text)
     if not cleaned.strip():
         return {}
-    return json.loads(cleaned, object_pairs_hook=_unique)
+    return strict_loads(cleaned)
 
 
 def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:

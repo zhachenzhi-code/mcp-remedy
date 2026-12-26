@@ -12,7 +12,7 @@ from typing import Any
 from . import jsonc
 from .jsonc import strip_jsonc
 from .models import ClientConfig, ConfigFormat, ServerSpec, Transport
-from .storage import create_backup, fingerprint, replace_file
+from .storage import create_backup, fingerprint, replace_file, validate_file_path
 
 try:
     import tomllib  # Python 3.11+
@@ -182,7 +182,7 @@ def _extract_servers_dict(data: dict[str, Any], fmt: ConfigFormat) -> dict[str, 
                     raise ConfigError("Continue server entries must be objects.")
                 srv_name = str(item.get("name") or f"server-{idx + 1}")
                 if srv_name in out:
-                    raise ConfigError(f"Duplicate Continue server name: {srv_name!r}")
+                    raise ConfigError("Duplicate Continue server name.")
                 if isinstance(item.get("transport"), dict):
                     merged = dict(item["transport"])
                     for key in ("enabled", "disabled"):
@@ -535,6 +535,7 @@ def save_servers_to_config(
     dry_run: bool = False,
 ) -> Path | None:
     """Validate a staged edit against the full expected document before replacing a file."""
+    validate_file_path(path)
     previous = path.read_bytes() if path.is_file() else None
     if (expect_missing and previous is not None) or (
         revision is not None and (previous is None or fingerprint(previous) != revision)

@@ -5,42 +5,42 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
+from .endpoints import origin as _origin
+from .endpoints import sse_endpoint
+from .jsonc import strict_loads
 from .models import ServerSpec
 from .protocol import MAX_MESSAGE, remaining
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # Never replay configured credentials at a redirected endpoint.
-        return None
+    # Stop before urllib parses Location or tries to drain the redirect body.
+    def http_error_302(self, req, fp, code, msg, headers):
+        fp.close()
+        raise ValueError(f"HTTP {code}: redirects are disabled")
 
-
-def _origin(url: str) -> tuple[str, str, int]:
-    parts = urlsplit(url)
-    if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.username is not None
-        or parts.fragment
-    ):
-        raise ValueError("Use an HTTP(S) endpoint without userinfo or fragments.")
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _chunks(stream: Any, deadline: float) -> Iterator[bytes]:
     # read1 yields available bytes without waiting for the entire body or a newline.
+    available = MAX_MESSAGE
+    if getattr(stream, "length", None) is not None and stream.length > available:
+        raise ValueError("HTTP response too large")
     while True:
         remaining(deadline)
-        chunk = stream.read1(65536)
+        chunk = stream.read1(min(65536, available + 1))
         remaining(deadline)
         if not chunk:
             return
+        available -= len(chunk)
+        if available < 0:
+            raise ValueError("HTTP response too large")
         yield chunk
 
 
@@ -85,7 +85,7 @@ def _message(events: Iterator[tuple[str, str]], seq: int) -> dict:
     for kind, text in events:
         if kind != "message" or not text:
             continue
-        parsed = json.loads(text)
+        parsed = strict_loads(text)
         if isinstance(parsed, dict) and parsed.get("id") == seq and "method" not in parsed:
             return parsed
     raise ValueError("Missing SSE response")
@@ -113,6 +113,11 @@ def _headers(spec: ServerSpec) -> dict[str, str]:
         "mcp-protocol-version",
     ):
         headers.pop(reserved, None)
+    for key, value in headers.items():
+        if not re.fullmatch(r"[!#$%&'*+.^_~|0-9a-z-]+", key) or re.search(
+            r"[\x00-\x08\x0a-\x1f\x7f]", value
+        ):
+            raise ValueError("Invalid HTTP header.")
     return headers
 
 
@@ -143,6 +148,8 @@ class HTTPTransport:
             headers["mcp-protocol-version"] = self.version
         if self.session_id:
             headers["mcp-session-id"] = self.session_id
+        if _origin(self.url) != self.origin:
+            raise ValueError("Refusing cross-origin HTTP request")
         req = urllib.request.Request(self.url, data=payload, headers=headers, method=method)
         try:
             timeout = remaining(self.deadline)
@@ -161,10 +168,7 @@ class HTTPTransport:
         kind, path = next(self.events)
         if kind != "endpoint" or not path.strip():
             raise ValueError("Missing legacy SSE endpoint event")
-        endpoint = urljoin(self.url, path)
-        if _origin(endpoint) != self.origin:
-            raise ValueError("Refusing cross-origin legacy SSE endpoint")
-        self.url = endpoint
+        self.url = sse_endpoint(self.url, path)
 
     def send(self, message: dict[str, Any]) -> Any:
         if self.legacy and self.stream is None:
@@ -190,11 +194,9 @@ class HTTPTransport:
             expected = response.length
             for chunk in _chunks(response, self.deadline):
                 data.extend(chunk)
-                if len(data) > MAX_MESSAGE:
-                    raise ValueError("HTTP response too large")
             if expected is not None and len(data) != expected:
                 raise ValueError("Truncated HTTP response")
-            return json.loads(data)
+            return strict_loads(data.decode("utf-8-sig"))
 
     def close(self):
         if self.stream is not None:

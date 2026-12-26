@@ -22,16 +22,107 @@ Start with a static check, inspect the findings, then probe a trusted server or 
 
 ---
 
-## Try the 0.3 development build
+## What's new in v0.4.0
 
-The commands below use the current checkout. The published 0.2.0 package does not include these flags.
+Run directly from PyPI with `uvx mcp-remedy` (Python 3.11+ uses only the standard library; Python 3.10 requires `tomli`):
 
 ```bash
-uv run --no-project --with . mcp-remedy --version
-uv run --no-project --with . mcp-remedy scan --workspace-only .
+uvx mcp-remedy --version
+uvx mcp-remedy rules WIN001
+uvx mcp-remedy matrix --workspace .
 ```
 
-For repeated use, install the checkout in a virtual environment with `pip install -e .`. Python 3.11+ uses only the standard library. Python 3.10 needs `tomli`.
+### Inspect built-in diagnostic rules
+
+```bash
+mcp-remedy rules
+mcp-remedy rules WIN001
+mcp-remedy rules --json
+```
+
+Lists all 20 diagnostic rule codes (`MCP000`–`MCP012`, `WIN001`–`WIN003`, `SEC001`–`SEC002`, `DUP001`, `TOOL001`, `PROBE001`) with severity, auto-fix support, rationale, remediation guidance, and examples — also exposed via the `list_rules` tool in `mcp-remedy serve` and embedded in SARIF 2.1.0 reports.
+
+### Compare clients at a glance
+
+```bash
+mcp-remedy matrix
+mcp-remedy matrix --workspace .
+mcp-remedy matrix --workspace-only . --json
+mcp-remedy matrix --workspace . --workspace-only --client cursor
+```
+
+```text
+Server      cursor  vscode
+----------  ------  --------
+filesystem  ok      -
+github      drift   drift
+memory      ok      disabled
+```
+
+Each row is a server name. `ok` means the definition is structurally valid and agrees with any enabled peers. `drift` marks all enabled peers whose portable fields differ. `disabled` entries are excluded from comparison, `-` means absent, and `err` flags an invalid definition or unreadable config. No server is started. Use `diff` for field names or `check` for diagnostics.
+
+`--workspace` includes global and project configs. For `matrix`, a bare `--workspace-only` uses the specified workspace or the current directory. Repeated client columns get scope and, if needed, number suffixes. JSON contains `clients`, `rows` (each with `server` and `cells` keyed by column), and `errors` listing unreadable columns. A completed matrix exits 0 even with drift or error cells.
+
+### Enable tab completion
+
+Load the command for your shell in the current session. Completion covers subcommands, flags, all 17 client IDs and all ten templates. The generator only prints a script and leaves shell profiles unchanged.
+
+```bash
+# Bash
+source <(mcp-remedy completion bash)
+
+# Zsh
+autoload -Uz compinit && compinit
+source <(mcp-remedy completion zsh)
+```
+
+```powershell
+# PowerShell
+mcp-remedy completion powershell | Out-String | Invoke-Expression
+```
+
+### Add a server from an offline template
+
+```bash
+mcp-remedy templates --json
+mcp-remedy add filesystem --to cursor --name docs --arg /absolute/path/to/docs --dry-run
+mcp-remedy add memory --to .vscode/mcp.json --env MEMORY_FILE_PATH=notes.jsonl
+mcp-remedy add github --to codex --json
+```
+
+`templates` lists the transport, required environment variables and purpose of each template. The catalog includes `filesystem`, `github`, `fetch`, `memory`, `postgres`, `sqlite`, `playwright`, `sequential-thinking`, `brave-search` and `context7`. Scaffolding runs offline. Starting a server later may download packages through `npx`, `uvx` or Docker. Review the commands first. The [SQLite reference server is archived](https://github.com/modelcontextprotocol/servers-archived).
+
+Repeat `--arg` for each argument and `--env KEY=VALUE` for each variable. Use `--arg=--flag` for options. Supply allowed directories for filesystem or a database file for SQLite. Omitting those paths leaves `${MCP_ROOT}` or `${SQLITE_DB_PATH}`. Required credentials also start as placeholders. Literal values passed with `--env` go into the config and may remain in shell history. On Windows, `add` wraps batch runners with `cmd /c` and rejects unsafe shell metacharacters. Use `--raw-command` to skip wrapping.
+
+### Move a profile between clients
+
+```bash
+mcp-remedy export --from cursor -o profile.json --only docs,github
+mcp-remedy import profile.json --to codex --only docs --dry-run
+mcp-remedy import profile.json --to codex --only docs
+```
+
+Export writes a **new** JSON file containing `schema_version: 1`, a `servers` object keyed by name and a sorted `required_env` list. Use comma-separated `--only` and `--exclude` lists. Disabled servers are omitted unless you pass `--include-disabled`, which preserves their disabled state through import.
+
+By default, recognized sensitive environment values, HTTP credentials, secret flags and credential-bearing URLs become `${VAR_NAME}` references. **Review the file before sharing**, especially custom arguments, paths and names. `--include-secrets` explicitly exports plaintext. For example, a URL with user credentials or a query becomes a single `${REMOTE_URL}` placeholder for a server named `remote`. Import validates every definition before reading the target, even with `--only`, and keeps placeholders literal. Configure each client's variable syntax or secret store before starting the servers. Inspect bundles from others because they can define executable commands.
+
+`add` and `import` use the same validated atomic writes and JSONC edits as `sync`. Existing names are skipped unless you specify `--overwrite`. Use `--dry-run` to preview, `--no-backup` to skip the default backup of an existing target, and `--json` for machine-readable results. If multiple global paths exist, pass the exact file.
+
+### Run as an MCP server
+
+Start `mcp-remedy serve` or `python -m mcp_remedy serve` from a trusted MCP host. For a client using `mcpServers`, merge this entry into its configuration.
+
+```json
+{
+  "mcpServers": {
+    "remedy": { "command": "mcp-remedy", "args": ["serve"] }
+  }
+}
+```
+
+The server exposes six tools over newline-delimited JSON-RPC on stdio. None writes configurations. The read-only `server_matrix` tool returns the same data as `matrix --json`. It and `scan_configs`, `check_configs`, `audit_tokens` and `list_backups` accept an optional `client` and `workspace`. To exclude globals use `{"workspace_only":"/path/to/repo"}`. `diff_configs` accepts `source` and `target` client IDs or paths and returns changed field names.
+
+`check_configs` runs static checks by default. **Only approve live calls for trusted configs.** Setting `probe` to true or calling `audit_tokens` can start programs and contact endpoints. Both accept `timeout` in seconds and `jobs`. Audit also accepts `budget` and `heavy_threshold`.
 
 ### Compare before syncing
 
@@ -48,12 +139,14 @@ mcp-remedy sync --from cursor --to codex --only filesystem --dry-run
 
 ```bash
 mcp-remedy check --workspace-only . --strict
+mcp-remedy check --workspace-only . --report findings.sarif
 mcp-remedy check --file ./trusted.json --probe -j 4 --report report.html
 mcp-remedy audit --file ./trusted.json --snapshot before.json
 mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 --json
 ```
 
-- `--workspace-only DIR` excludes global settings. `--workspace DIR` includes both. Paths are checked directly under that directory. For the shared `.mcp.json` file, all-client discovery checks it once under Claude Code.
+- Run from the repository root for relative SARIF 2.1.0 locations. Upload `findings.sarif` to [GitHub Code Scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support) even when the check exits 1. Static findings and failed probes are redacted. Reports still include file paths.
+- `--workspace-only DIR` excludes global settings. `--workspace DIR` includes both. Paths are checked directly under that directory. Discovery rejects workspace config links that resolve outside the workspace. For the shared `.mcp.json` file, all-client discovery checks it once under Claude Code.
 - Review configs before running `--probe` or `audit`. Both can start programs with your environment and contact remote endpoints using configured credentials. Static `check`, `scan` and `diff` do neither. Do not run live probes on untrusted contributions.
 - `-j` accepts 1–32 workers and defaults to one. Output follows discovery order. Servers advertising tools are queried across pages. A probe rejects responses larger than 4 MiB, more than 100 tool pages or more than 10,000 tools.
 - HTTP probes use configured headers and Codex environment references. They do not open OAuth login flows, follow redirects or implement every client's variable interpolation. Reports and JSON mask common credentials on a best-effort basis. Review every file before sharing.
@@ -64,7 +157,7 @@ mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 -
 
 ## Features
 
-- **Multi-Client Discovery (`scan`)**: Finds local and workspace MCP configs across **14 AI clients** automatically.
+- **Multi-Client Discovery (`scan`)** finds local and workspace MCP configs across **17 AI clients** automatically.
 - **Static + Windows-First Diagnostics (`check`)**:
   - JSON / JSONC / TOML syntax and schema validation
   - Executable resolution (`PATH`, relative paths, missing binaries)
@@ -82,15 +175,15 @@ mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 -
   - Flags overly verbose tool schemas and duplicate tool names across servers (`TOOL001`)
 - **Safe Auto-Remediation (`fix`) & Rollback (`restore`)**:
   - Automatically wraps Windows Node runners (`npx` -> `cmd /c npx`), replaces broken `WindowsApps` Python stubs when a real Python is installed, and trims command or URL whitespace
-  - Always creates a timestamped backup (`.bak.<timestamp>`) before writing and supports `--dry-run`
+  - Creates a timestamped backup (`.bak.<timestamp>`) by default and supports `--dry-run`
   - List and roll back any backup cleanly with `mcp-remedy restore`
 - **Cross-Client Config Sync (`sync`)**:
   - Syncs MCP server definitions between any supported clients
   - Automatically translates schemas (`mcpServers` JSON <-> VS Code `servers` <-> Codex TOML <-> Zed `context_servers` <-> Continue MCP list)
   - Supports `--dry-run`, `--only <server>`, `--overwrite`, and automatic backups
 - **Redacted Shareable Reports (`check --report`)**:
-  - Exports GitHub-Issue-ready `.md` or self-contained dark-mode `.html` diagnostic reports with automatic secret masking
-- **CI & Automation Friendly**: `--json` output and meaningful exit codes on every command.
+  - Exports Markdown, self-contained HTML or SARIF 2.1.0 with automatic secret masking
+- **CI and automation** use `--json` and exit codes for CLI commands. `serve` reserves stdout for JSON-RPC.
 
 ---
 
@@ -196,7 +289,10 @@ mcp-remedy restore --client cursor
 | `windsurf` | Windsurf | JSON (`mcpServers`) | `~/.codeium/windsurf/mcp_config.json` |
 | `codex` | Codex CLI | TOML (`[mcp_servers.*]`) | `~/.codex/config.toml` |
 | `gemini-cli` | Gemini CLI | JSON (`mcpServers`) | `~/.gemini/settings.json` |
-| `antigravity` | Antigravity | JSON (`mcpServers`) | `~/.gemini/antigravity/mcp_config.json` |
+| `antigravity` | Antigravity | JSON (`mcpServers`) | `~/.gemini/antigravity/mcp_config.json`, `~/.gemini/config/mcp_config.json` |
+| `trae` | Trae | JSON (`mcpServers`) | `Trae/User/mcp.json` under %APPDATA%, macOS Application Support or XDG config, `~/.trae/mcp.json`, `<workspace>/.trae/mcp.json` |
+| `amazon-q` | Amazon Q CLI | JSON (`mcpServers`) | `~/.aws/amazonq/mcp.json` |
+| `kiro` | Kiro | JSON (`mcpServers`) | `~/.kiro/settings/mcp.json`, `<workspace>/.kiro/settings/mcp.json` |
 | `cline` | Cline (VS Code) | JSON (`mcpServers`) | `.../Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` |
 | `roo-code` | Roo Code (VS Code) | JSON (`mcpServers`) | `.../Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` |
 | `zed` | Zed | JSON (`context_servers`) | `%APPDATA%/Zed/settings.json`, `~/.config/zed/settings.json` |
@@ -207,7 +303,7 @@ mcp-remedy restore --client cursor
 ## Exit Codes
 
 - `0`: All checks passed (or only info/warnings when `--strict` is not set).
-- `1` for diagnostic errors, incomplete audits, exceeded growth limits or configuration differences. Strict mode also flags check warnings, audit budget overruns and duplicate tool names.
+- `1` for diagnostic errors, incomplete audits, exceeded growth limits or differences reported by `diff`. Strict mode also flags check warnings, audit budget overruns and duplicate tool names.
 - `2`: Invalid CLI arguments or target file not found.
 
 ---

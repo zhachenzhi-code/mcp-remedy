@@ -19,6 +19,10 @@ ConfigFormat = Literal[
 ]
 
 
+def valid_server_name(name: str) -> bool:
+    return bool(name and name == name.strip() and name.isprintable())
+
+
 @dataclass
 class ToolSchema:
     """Metadata and estimated token footprint of a single MCP tool."""
@@ -98,6 +102,14 @@ class ServerSpec:
         for field_name in ("enabled", "disabled"):
             if field_name in raw and not isinstance(raw[field_name], bool):
                 bad.append(field_name)
+        for key, values in (
+            ("command", [self.command or ""]),
+            ("args", self.args),
+            ("cwd", [self.cwd or ""]),
+            ("env", [*self.env, *self.env.values()]),
+        ):
+            if key not in bad and any("\x00" in value for value in values):
+                bad.append(key)
         if self.url and self.command:
             bad.append("command + url")
         return bad

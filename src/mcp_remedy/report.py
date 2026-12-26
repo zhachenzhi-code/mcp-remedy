@@ -1,21 +1,27 @@
-"""Redacted Markdown and self-contained HTML diagnostic report exporters."""
+"""Redacted Markdown, HTML and SARIF diagnostic report exporters."""
 
 from __future__ import annotations
 
 import html
+import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from . import __version__
+from .jsonc import strip_jsonc
 from .models import ClientConfig, DiagnosticIssue, HandshakeResult
 from .redaction import protected_values, redact_secrets, scrub
-from .storage import replace_file
+from .rules import PROBE001, RULES
+from .storage import replace_file, validate_file_path
 from .tokens import TokenAuditReport
 
 __all__ = [
     "redact_secrets",
     "render_html_report",
     "render_markdown_report",
+    "render_sarif_report",
     "validate_report_path",
     "write_report",
 ]
@@ -272,13 +278,128 @@ def render_html_report(
 """
 
 
+def _server_lines(config: ClientConfig) -> dict[str, int]:
+    """Locate unambiguous server keys for code scanning, ignoring JSONC comments."""
+    if not config.servers:
+        return {}
+    try:
+        text = config.path.read_text(encoding="utf-8-sig")
+        if config.config_format != "toml_codex":
+            text = strip_jsonc(text)
+    except (ValueError, OSError):
+        return {}
+    lines = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        if config.config_format == "toml_codex":
+            matches = re.findall(r"^\s*\[mcp_servers\.([^\]]+)\]", line)
+            names = [key.strip("\"'") for key in matches]
+        else:
+            names = re.findall(r'"([^"\\]*)"\s*:', line)
+            if config.config_format == "json_continue_mcp":
+                names.extend(re.findall(r'"name"\s*:\s*"([^"\\]*)"', line))
+        for name in names:
+            if name in config.servers:
+                lines[name] = number if name not in lines else 1
+    return lines
+
+
+def render_sarif_report(
+    configs: list[ClientConfig],
+    issues: list[DiagnosticIssue],
+    probes: list[HandshakeResult],
+) -> str:
+    """Render GitHub-compatible findings anchored to server definitions where possible."""
+    secrets = protected_values(configs)
+    root = Path.cwd().resolve()
+    lines = {str(cfg.path): _server_lines(cfg) for cfg in configs}
+    bases = {}
+    rules = []
+    indices = {}
+    results = []
+
+    def finding(code: str, level: str, message: str, path: str, server: str | None) -> None:
+        if code not in indices:
+            indices[code] = len(rules)
+            rule = RULES.get(code)
+            default = rule.default_severity if rule else level
+            descriptor = {
+                "id": code,
+                "defaultConfiguration": {"level": "note" if default == "info" else default},
+            }
+            if rule:
+                descriptor.update(
+                    shortDescription={"text": rule.title},
+                    fullDescription={"text": rule.summary},
+                    help={"text": f"{rule.summary}\n\n{rule.remediation}\n\n{rule.example}"},
+                )
+            rules.append(descriptor)
+        label = scrub(f"{server}: {message}" if server else message, secrets)
+        # SARIF reserves braces for message arguments, even in untrusted server names.
+        label = label.replace("{", "{{").replace("}", "}}")
+        resolved = Path(path).resolve()
+        if resolved.is_relative_to(root):
+            base_uri = Path(scrub(str(root), secrets)).as_uri()
+            bases["%SRCROOT%"] = {"uri": base_uri if base_uri.endswith("/") else base_uri + "/"}
+            artifact = {
+                "uri": quote(scrub(resolved.relative_to(root).as_posix(), secrets)),
+                "uriBaseId": "%SRCROOT%",
+            }
+        else:
+            artifact = {"uri": Path(scrub(str(resolved), secrets)).as_uri()}
+        physical = {
+            "artifactLocation": artifact,
+            "region": {"startLine": lines.get(path, {}).get(server, 1)},
+        }
+        results.append(
+            {
+                "ruleId": code,
+                "ruleIndex": indices[code],
+                "level": level,
+                "message": {"text": label or code},
+                "locations": [{"physicalLocation": physical}],
+            }
+        )
+
+    for issue in issues:
+        message = " ".join(filter(None, [issue.message, issue.suggestion]))
+        level = "note" if issue.severity == "info" else issue.severity
+        finding(issue.code, level, message, issue.path, issue.server_name)
+    for probe in probes:
+        if not probe.ok:
+            path = probe.config_path or next(
+                (str(c.path) for c in configs if c.client_id == probe.client_id), "."
+            )
+            finding(
+                PROBE001.code,
+                PROBE001.default_severity,
+                probe.error or "Handshake failed.",
+                path,
+                probe.server_name,
+            )
+
+    driver = {"name": "mcp-remedy", "version": __version__, "rules": rules}
+    run = {"tool": {"driver": driver}, "results": results}
+    if bases:
+        run["originalUriBaseIds"] = bases
+    return (
+        json.dumps(
+            {
+                "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+                "version": "2.1.0",
+                "runs": [run],
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
 def validate_report_path(out_path: Path, configs: list[ClientConfig]) -> None:
-    if out_path.suffix.lower() not in (".md", ".html", ".htm"):
-        raise ValueError("Report must end in .md, .html or .htm.")
+    if out_path.suffix.lower() not in (".md", ".html", ".htm", ".sarif"):
+        raise ValueError("Report must end in .md, .html, .htm or .sarif.")
+    validate_file_path(out_path)
     if any(cfg.path.resolve() == out_path.resolve() for cfg in configs):
         raise ValueError("Report path must differ from the input config.")
-    if out_path.is_symlink() or out_path.is_dir():
-        raise ValueError("Report path must be a regular file.")
 
 
 def write_report(
@@ -288,10 +409,12 @@ def write_report(
     probes: list[HandshakeResult],
     audit: TokenAuditReport | None = None,
 ) -> Path:
-    """Write a Markdown (.md) or HTML (.html/.htm) report inferred from file extension."""
+    """Infer the report format from the file extension and publish atomically."""
     validate_report_path(out_path, configs)
     previous = out_path.read_bytes() if out_path.exists() else None
-    if out_path.suffix.lower() in (".html", ".htm"):
+    if out_path.suffix.lower() == ".sarif":
+        content = render_sarif_report(configs, issues, probes)
+    elif out_path.suffix.lower() in (".html", ".htm"):
         content = render_html_report(configs, issues, probes, audit)
     else:
         content = render_markdown_report(configs, issues, probes, audit)

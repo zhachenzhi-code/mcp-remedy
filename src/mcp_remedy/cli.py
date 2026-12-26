@@ -12,20 +12,24 @@ from typing import Any
 
 from . import __version__, baseline
 from .backup import list_backups, restore_backup
-from .diagnostics import diagnose_config, diagnose_drift
+from .bundle import export_bundle, load_bundle
+from .diagnostics import diagnose_configs
 from .discovery import (
     CLIENT_REGISTRY,
     discover_configs,
-    get_primary_config_path,
     load_custom_config,
+    resolve_endpoint,
 )
 from .fixer import apply_fixes
 from .handshake import probe_configs
-from .models import ClientConfig, DiagnosticIssue, FixAction
-from .parsers import load_client_config
+from .matrix import format_matrix, server_matrix
+from .models import ClientConfig, FixAction
 from .redaction import protected_values, scrub
 from .report import validate_report_path, write_report
+from .rules import list_rules
+from .storage import validate_file_path
 from .sync import compare_configs, execute_sync
+from .templates import build_server, list_templates
 from .tokens import audit_probes
 from .ui import (
     Theme,
@@ -33,6 +37,7 @@ from .ui import (
     format_backups,
     format_check,
     format_fixes,
+    format_rules,
     format_scan,
     format_sync,
 )
@@ -43,7 +48,7 @@ def _safe_print(text: str) -> None:
         print(text)
     except UnicodeEncodeError:
         enc = sys.stdout.encoding or "utf-8"
-        print(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+        print(text.encode(enc, errors="backslashreplace").decode(enc))
 
 
 def _error(args: argparse.Namespace, message: str, status: int = 2) -> int:
@@ -62,7 +67,11 @@ def _json(data: Any, configs: list[ClientConfig] | None = None, **kwargs: Any) -
 
 def _resolve_targets(args: argparse.Namespace) -> list[ClientConfig]:
     workspace_only = getattr(args, "workspace_only", None)
-    if workspace_only and args.workspace:
+    if workspace_only == "" or args.workspace == "":
+        raise ValueError("Expected a non-empty workspace directory.")
+    if workspace_only is True:
+        workspace_only = args.workspace or "."
+    elif workspace_only and args.workspace:
         raise ValueError("Use either --workspace or --workspace-only.")
     if getattr(args, "file", None):
         if args.client or args.workspace or workspace_only:
@@ -125,18 +134,12 @@ def _cmd_check(args: argparse.Namespace, theme: Theme) -> int:
     if args.report:
         validate_report_path(Path(args.report).expanduser(), configs)
 
-    issues: list[DiagnosticIssue] = []
-
-    for cfg in configs:
-        issues.extend(diagnose_config(cfg))
+    issues = diagnose_configs(configs)
     probes = (
         probe_configs(configs, server=args.server, timeout=args.timeout, jobs=args.jobs)
         if args.probe
         else []
     )
-
-    if len(configs) > 1:
-        issues.extend(diagnose_drift(configs))
 
     audit_report = audit_probes(probes) if probes else None
     report_written: Path | None = None
@@ -183,6 +186,8 @@ def _cmd_audit(args: argparse.Namespace, theme: Theme) -> int:
     if args.max_growth is not None and (args.max_growth < 0 or not args.baseline):
         raise ValueError("--max-growth requires --baseline and a non-negative token count.")
     output = Path(args.snapshot).expanduser() if args.snapshot else None
+    if output:
+        validate_file_path(output)
     if output and (output.suffix.lower() != ".json" or output.exists() or output.is_symlink()):
         raise ValueError(
             "--snapshot requires a new .json file. Existing snapshots are never overwritten."
@@ -295,6 +300,7 @@ def _cmd_restore(args: argparse.Namespace, theme: Theme) -> int:
     selected = None
     if args.backup:
         bp = Path(args.backup).expanduser()
+        validate_file_path(bp)
         for entry in entries:
             if entry.backup_path.resolve() == bp.resolve():
                 selected = entry
@@ -389,31 +395,82 @@ def _cmd_fix(args: argparse.Namespace, theme: Theme) -> int:
     return 0
 
 
-def _resolve_sync_endpoint(value: str) -> ClientConfig:
-    if value in CLIENT_REGISTRY:
-        path, fmt, name = get_primary_config_path(value)
-        cfg = ClientConfig(
-            client_id=value,
-            client_name=name,
-            path=path,
-            config_format=fmt,
-            scope="global",
-            exists=path.is_file(),
+def _names(value: str | None) -> set[str] | None:
+    return {s.strip() for s in value.split(",") if s.strip()} if value is not None else None
+
+
+def _cmd_templates(args: argparse.Namespace) -> int:
+    templates = list_templates()
+    if args.json:
+        _safe_print(_json({"templates": templates}, indent=2))
+    else:
+        for row in templates:
+            env = ", ".join(row["required_env"]) or "-"
+            _safe_print(f"{row['name']:20} {row['transport']}  env: {env}")
+            _safe_print(f"  {row['description']}")
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    source = resolve_endpoint(args.source)
+    output = Path(args.output).expanduser()
+    data = export_bundle(
+        source,
+        output,
+        only=_names(args.only),
+        exclude=_names(args.exclude),
+        include_disabled=args.include_disabled,
+        include_secrets=args.include_secrets,
+    )
+    summary = {
+        "output": str(output),
+        "server_count": len(data["servers"]),
+        "required_env": data["required_env"],
+        "include_secrets": args.include_secrets,
+    }
+    if args.json:
+        _safe_print(_json(summary, [source], indent=2))
+    else:
+        names = ", ".join(summary["required_env"]) or "none"
+        message = (
+            f"Exported {summary['server_count']} server(s) to {output}. Required env: {names}"
         )
-        if cfg.exists:
-            load_client_config(cfg)
-        return cfg
-    return load_custom_config(Path(value), client_id="custom")
+        if args.include_secrets:
+            message += "\nWarning: this bundle can contain plaintext credentials."
+        _safe_print(scrub(message, protected_values([source])))
+    return 0
 
 
 def _cmd_sync(args: argparse.Namespace, theme: Theme) -> int:
-    source = _resolve_sync_endpoint(args.source)
+    if args.command == "add":
+        spec = build_server(
+            args.template,
+            name=args.name,
+            args=args.arg,
+            env=args.env,
+            raw_command=args.raw_command,
+        )
+        source = ClientConfig(
+            "template",
+            "Template",
+            Path(args.template),
+            "json_mcp_servers",
+            scope="custom",
+            exists=True,
+            servers={spec.name: spec},
+        )
+    elif args.command == "import":
+        source = load_bundle(Path(args.bundle).expanduser())
+    else:
+        source = resolve_endpoint(args.source)
     if not source.exists:
         return _error(args, f"source configuration not found: {source.path}", 2)
     if source.parse_error:
         return _error(args, f"{source.parse_error}", 1)
 
-    target = _resolve_sync_endpoint(args.target)
+    target = resolve_endpoint(args.target)
+    if args.command == "import" and source.path.resolve() == target.path.resolve():
+        raise ValueError("The target must differ from the bundle.")
     if target.exists and target.parse_error:
         return _error(args, f"target configuration has parse error: {target.parse_error}", 1)
 
@@ -436,20 +493,11 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme) -> int:
             _safe_print(theme.green("No differences in portable server fields."))
         return int(bool(differences))
 
-    only = (
-        {s.strip() for s in args.only.split(",") if s.strip()}
-        if args.only is not None
-        else None
-    )
-    exclude = (
-        {s.strip() for s in args.exclude.split(",") if s.strip()} if args.exclude else None
-    )
-
     actions, backup_path = execute_sync(
         source,
         target,
-        only=only,
-        exclude=exclude,
+        only=_names(args.only),
+        exclude=_names(args.exclude),
         overwrite=args.overwrite,
         include_disabled=args.include_disabled,
         dry_run=args.dry_run,
@@ -508,6 +556,61 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("serve", help="Serve diagnostic MCP tools over JSON-RPC stdio.")
+    rules = sub.add_parser("rules", help="List diagnostic rules or explain one code.")
+    rules.add_argument("code", nargs="?", metavar="CODE")
+    rules.add_argument("--json", action="store_true")
+    catalog = sub.add_parser("templates", help="List offline MCP server templates.")
+    catalog.add_argument("--json", action="store_true")
+    add = sub.add_parser("add", help="Add an offline server template to a config.")
+    add.add_argument("template")
+    add.add_argument("--name", help="Server alias (defaults to the template name).")
+    add.add_argument("--arg", action="append", help="Append one argument. Repeat for more.")
+    add.add_argument(
+        "--env", action="append", metavar="KEY=VALUE", help="Set a server variable."
+    )
+    add.add_argument("--raw-command", action="store_true", help="Skip Windows cmd /c wrapping.")
+    add.set_defaults(only=None, exclude=None, include_disabled=False)
+    export = sub.add_parser(
+        "export", help="Write a portable server bundle.", allow_abbrev=False
+    )
+    export.add_argument("--from", dest="source", required=True, help="Client ID or file.")
+    export.add_argument("-o", "--output", required=True, help="New .json bundle file.")
+    export.add_argument("--only", help="Comma-separated server names.")
+    export.add_argument("--exclude", help="Comma-separated names to omit.")
+    export.add_argument("--include-disabled", action="store_true")
+    export.add_argument(
+        "--include-secrets", action="store_true", help="DANGER: keep plaintext credentials."
+    )
+    export.add_argument("--json", action="store_true")
+    load = sub.add_parser("import", help="Merge a trusted profile bundle into a config.")
+    load.add_argument("bundle")
+    load.add_argument("--only", help="Comma-separated server names.")
+    load.set_defaults(exclude=None, include_disabled=True)
+    for command in (add, load):
+        command.add_argument("--to", dest="target", required=True, help="Client ID or file.")
+        command.add_argument("--dry-run", action="store_true", help="Validate without writing.")
+        command.add_argument(
+            "--overwrite", action="store_true", help="Replace existing entries."
+        )
+        command.add_argument("--no-backup", action="store_true", help="Skip the target backup.")
+        command.add_argument("--json", action="store_true")
+
+    completion = sub.add_parser("completion", help="Print a shell completion script.")
+    completion.add_argument("shell", choices=("bash", "zsh", "powershell"))
+
+    matrix = sub.add_parser("matrix", help="Compare server definitions across clients.")
+    matrix.add_argument("--client", choices=client_choices, help="Limit to one client.")
+    matrix.add_argument("--workspace", metavar="DIR", help="Include workspace configs.")
+    matrix.add_argument(
+        "--workspace-only",
+        nargs="?",
+        const=True,
+        metavar="DIR",
+        help="Skip globals. Defaults to --workspace or the current directory.",
+    )
+    matrix.add_argument("--json", action="store_true", help="Output JSON.")
+
     # scan
     p_scan = sub.add_parser("scan", help="Discover MCP config files on this machine.")
     p_scan.add_argument("--client", choices=client_choices, help="Limit to one client.")
@@ -558,7 +661,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p_check.add_argument(
             "--report",
-            help="Export a redacted diagnostic report (.md or .html).",
+            help="Export a redacted diagnostic report (.md, .html or .sarif).",
         )
         _add_jobs(p_check)
         p_check.add_argument("--json", action="store_true", help="Output JSON.")
@@ -620,7 +723,7 @@ def build_parser() -> argparse.ArgumentParser:
     # restore
     p_restore = sub.add_parser(
         "restore",
-        help="List or restore timestamped .bak config backups created by fix/sync.",
+        help="List or restore timestamped .bak config backups.",
     )
     p_restore.add_argument("--list", action="store_true", help="List available backups.")
     p_restore.add_argument("--client", choices=client_choices, help="Client config to restore.")
@@ -718,6 +821,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        from .mcp_server import serve
+
+        return serve()
     theme = Theme(use_color=False if args.no_color else None)
 
     try:
@@ -729,6 +836,22 @@ def main(argv: list[str] | None = None) -> int:
             return _error(args, "--timeout must be positive and at most 86400 seconds.")
         if getattr(args, "budget", 1) < 1 or getattr(args, "heavy_threshold", 1) < 1:
             return _error(args, "Budget and heavy threshold must be positive.")
+        if args.command == "completion":
+            from .completion import generate_completion
+
+            _safe_print(generate_completion(parser, args.shell))
+            return 0
+        if args.command == "rules":
+            _safe_print(
+                json.dumps(list_rules(args.code), indent=2)
+                if args.json
+                else format_rules(args.code, theme)
+            )
+            return 0
+        if args.command == "matrix":
+            matrix = server_matrix(_resolve_targets(args))
+            _safe_print(json.dumps(matrix, indent=2) if args.json else format_matrix(matrix))
+            return 0
         if args.command == "scan":
             return _cmd_scan(args, theme)
         if args.command in ("check", "doctor"):
@@ -737,11 +860,15 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_audit(args, theme)
         if args.command == "fix":
             return _cmd_fix(args, theme)
-        if args.command in ("sync", "diff"):
+        if args.command == "templates":
+            return _cmd_templates(args)
+        if args.command == "export":
+            return _cmd_export(args)
+        if args.command in ("sync", "diff", "add", "import"):
             return _cmd_sync(args, theme)
         if args.command == "restore":
             return _cmd_restore(args, theme)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         return _error(args, str(exc))
     return 0
 

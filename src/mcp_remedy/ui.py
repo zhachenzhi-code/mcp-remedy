@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from . import rules
 from .models import (
     BackupEntry,
     ClientConfig,
@@ -299,7 +300,7 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
         lines.append(theme.yellow(f"Duplicate Tool Names ({len(report.duplicate_tools)}):"))
         for dup in report.duplicate_tools:
             lines.append(
-                f"  {theme.yellow('[TOOL001]')} '{dup.tool_name}' exposed by: {', '.join(dup.servers)}"
+                f"  {theme.yellow(f'[{rules.TOOL001.code}]')} '{dup.tool_name}' exposed by: {', '.join(dup.servers)}"
             )
 
     return "\n".join(lines)
@@ -320,4 +321,31 @@ def format_backups(entries: list[BackupEntry], theme: Theme) -> str:
         )
         lines.append(f"      backup: {theme.dim(str(entry.backup_path))}")
         lines.append(f"      target: {theme.dim(str(entry.original_path))}")
+    return "\n".join(lines)
+
+
+def format_rules(code: str | None, theme: Theme) -> str:
+    if code is not None:
+        rule = rules.get_rule(code)
+        return "\n".join(
+            [
+                theme.bold(f"{rule.code}  {rule.title}"),
+                f"Severity  {rule.default_severity}    Auto-fix  {'conditional' if rule.fixable else 'no'}",
+                "",
+                theme.bold("Why it matters"),
+                rule.summary,
+                "",
+                theme.bold("Remediation"),
+                rule.remediation,
+                "",
+                theme.bold("Example"),
+                rule.example,
+            ]
+        )
+    lines = [theme.bold(f"{'Category':15} {'Code':9} {'Severity':9} {'Fix':4} Title")]
+    for category, group in rules.CATEGORIES.items():
+        for i, rule in enumerate(group):
+            lines.append(
+                f"{category if not i else '':15} {rule.code:9} {rule.default_severity:9} {'yes' if rule.fixable else '-':4} {rule.title}"
+            )
     return "\n".join(lines)
