@@ -144,6 +144,12 @@ def format_check(
                         meta_parts = [f"{p.latency_ms:.0f}ms"]
                         if p.tool_count is not None:
                             meta_parts.append(f"{p.tool_count} tool(s)")
+                        if p.ping_ms is not None:
+                            meta_parts.append(f"ping {p.ping_ms:.1f}ms")
+                        if p.resource_count is not None:
+                            meta_parts.append(f"{p.resource_count} resource(s)")
+                        if p.prompt_count is not None:
+                            meta_parts.append(f"{p.prompt_count} prompt(s)")
                         if p.estimated_tokens:
                             meta_parts.append(f"~{p.estimated_tokens:,} tok")
                         if p.server_name_reported:

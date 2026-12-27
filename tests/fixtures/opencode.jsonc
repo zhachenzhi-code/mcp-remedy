@@ -1,0 +1,18 @@
+// Example configuration for opencode
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "demo": {
+        "type": "local",
+        "command": [
+          "example-server",
+          "--stdio"
+        ],
+        "environment": {
+          "MODE": "demo"
+        }
+      }
+    }
+  }
+}

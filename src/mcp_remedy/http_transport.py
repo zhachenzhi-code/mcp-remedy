@@ -11,6 +11,7 @@ import urllib.request
 from collections.abc import Iterator
 from typing import Any
 
+from .auth import explain_auth
 from .endpoints import origin as _origin
 from .endpoints import sse_endpoint
 from .jsonc import strict_loads
@@ -123,6 +124,7 @@ def _headers(spec: ServerSpec) -> dict[str, str]:
 
 class HTTPTransport:
     version: str | None = None
+    deep: bool = False
 
     def __init__(self, spec: ServerSpec, deadline: float):
         self.url = (spec.url or "").strip()
@@ -158,6 +160,21 @@ class HTTPTransport:
             )
         except urllib.error.HTTPError as exc:
             exc.close()
+            if exc.code in (401, 403):
+                challenges = exc.headers.get_all("WWW-Authenticate", []) if exc.headers else []
+                raise ValueError(
+                    explain_auth(
+                        exc.code,
+                        challenges,
+                        supplied=any(
+                            re.search("auth|key|token|cookie", k) for k in self.headers
+                        ),
+                        url=self.url,
+                        opener=self.opener,
+                        deadline=self.deadline,
+                        deep=self.deep and method != "DELETE",
+                    )
+                ) from exc
             raise ValueError(f"HTTP {exc.code}: {exc.reason}") from exc
 
     def _connect_legacy(self):

@@ -515,7 +515,21 @@ def _updated_document(
         else:
             # Continue accepts both a list with nested transports and an object keyed by name.
             native = "json_mcp_servers" if is_continue and isinstance(old, dict) else fmt
-            result[name] = _native_entry(spec, native)
+            if (
+                native == "json_zed_context_servers"
+                and spec.transport == "stdio"
+                and changes is not None
+                and not any(
+                    isinstance(v, dict) and isinstance(v.get("command"), dict)
+                    for v in existing.values()
+                )
+            ):
+                # Current Zed uses a string command. Preserve the older nested style for legacy files.
+                result[name] = _native_entry(spec, "json_mcp_servers")
+                if result[name].pop("disabled", False):
+                    result[name]["enabled"] = False
+            else:
+                result[name] = _native_entry(spec, native)
     if bare:
         return result
     parent[key] = list(result.values()) if isinstance(old, list) else result

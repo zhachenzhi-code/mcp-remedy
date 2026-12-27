@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "demo": {
+      "command": "example-server",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "MODE": "demo"
+      }
+    }
+  }
+}

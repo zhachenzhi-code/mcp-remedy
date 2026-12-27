@@ -140,3 +140,25 @@ def build_server(
             )
         command, argv = "cmd", ["/c", command, *argv]
     return ServerSpec(alias, "stdio", command, argv, variables)
+
+
+def build_self(name: str) -> ServerSpec:
+    """Use an isolated interpreter, or a pinned launcher for disposable uvx environments."""
+    import shutil
+    from pathlib import Path
+
+    from . import __version__
+
+    if not valid_server_name(name):
+        raise ValueError("Use a printable server name without leading or trailing whitespace.")
+    entry = Path(__file__).resolve().with_name("__main__.py")
+    if any(part.startswith("archive-v") for part in entry.parts) and ".dev" not in __version__:
+        uvx = shutil.which("uvx")
+        if not uvx:
+            raise ValueError(
+                "Install mcp-remedy into a persistent environment before registering it."
+            )
+        return ServerSpec(
+            name, "stdio", uvx, ["--from", f"mcp-remedy=={__version__}", "mcp-remedy", "serve"]
+        )
+    return ServerSpec(name, "stdio", sys.executable, ["-I", "-X", "utf8", str(entry), "serve"])

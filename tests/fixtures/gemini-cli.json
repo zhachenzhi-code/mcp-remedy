@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "demo": {
+      "command": "example-server",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "MODE": "demo"
+      },
+      "timeout": 10000,
+      "trust": false
+    }
+  }
+}

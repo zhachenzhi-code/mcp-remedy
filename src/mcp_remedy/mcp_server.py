@@ -20,6 +20,7 @@ from .redaction import protected_values, scrub, tool_error_message
 from .rules import list_rules
 from .sync import compare_configs
 from .tokens import audit_probes
+from .tool_checks import probe_issues
 
 _SELECTION = {
     "client": {"type": "string", "enum": sorted(CLIENT_REGISTRY)},
@@ -80,7 +81,16 @@ TOOLS = {
             "check_configs",
             "Check configurations and drift. probe=true starts programs or contacts endpoints. "
             "Only probe trusted configurations.",
-            {**_SELECTION, **_LIVE, "probe": {"type": "boolean", "default": False}},
+            {
+                **_SELECTION,
+                **_LIVE,
+                "deep": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Start live probes, ping, list advertised resources and prompts.",
+                },
+                "probe": {"type": "boolean", "default": False},
+            },
         ),
         _tool(
             "audit_tokens",
@@ -166,9 +176,13 @@ def _discover(args: dict, backups: bool) -> list[ClientConfig]:
 
 def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -> dict:
     probes = []
-    if audit_only or args.get("probe"):
+    if audit_only or args.get("probe") or args.get("deep"):
         probes = probe_configs(
-            configs, server=None, timeout=args.get("timeout", 8), jobs=args.get("jobs", 1)
+            configs,
+            server=None,
+            timeout=args.get("timeout", 8),
+            jobs=args.get("jobs", 1),
+            deep=args.get("deep", False),
         )
     # Subprocess logs may contain arbitrary untrusted data.
     summaries = [{**p.to_dict(), "stderr": None} for p in probes]
@@ -187,7 +201,7 @@ def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -
             "parse_errors": errors,
         }
 
-    issues = diagnose_configs(configs)
+    issues = diagnose_configs(configs) + probe_issues(probes)
     return {
         "configs": [c.to_dict() for c in configs],
         "issues": [i.to_dict() for i in issues],

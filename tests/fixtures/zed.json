@@ -1,0 +1,14 @@
+{
+  "theme": "One Dark",
+  "context_servers": {
+    "demo": {
+      "command": "example-server",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "MODE": "demo"
+      }
+    }
+  }
+}

@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 0.5.0.dev0
+
+### Added
+
+- Check launch arguments, filesystem scope, package pins, remote transport and environment references offline (`SEC003`–`SEC007`).
+- Flag suspicious tool descriptions (`SEC008`) and common tool schema issues (`PROTO001`–`PROTO004`) in live checks. Include findings in the rule catalog, MCP diagnostics and SARIF.
+- Add `check --deep` and `check_configs(deep=true)` for ping, paginated resource and prompt inventories, per-request timings and optional same-origin OAuth metadata diagnostics.
+- Add `self-install --to CLIENT` with dry run, conflict detection, backup and repeatable registration. See the [17-client fixture matrix](docs/compatibility.md).
+
+### Changed
+
+- Explain HTTP 401 and 403 challenges without copying the challenge text into diagnostics.
+- Write string commands for modern Zed configurations while preserving the legacy nested command form where present.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

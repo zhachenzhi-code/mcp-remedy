@@ -181,7 +181,9 @@ class StdioTransport:
                 stream.close()
 
 
-def probe_server(client_id: str, spec: ServerSpec, *, timeout: float = 8.0) -> HandshakeResult:
+def probe_server(
+    client_id: str, spec: ServerSpec, *, timeout: float = 8.0, deep: bool = False
+) -> HandshakeResult:
     start = time.monotonic()
     result = HandshakeResult(spec.name, client_id, spec.transport, False, 0)
     session = None
@@ -193,9 +195,10 @@ def probe_server(client_id: str, spec: ServerSpec, *, timeout: float = 8.0) -> H
             session = StdioTransport(spec, start + timeout)
         elif spec.transport in ("http", "sse"):
             session = HTTPTransport(spec, start + timeout)
+            session.deep = deep
         else:
             raise ValueError("Unsupported or unknown transport.")
-        handshake(session, result)
+        handshake(session, result, deep=deep)
         result.ok = True
     except (
         ValueError,
@@ -223,7 +226,12 @@ probe_http_server = probe_server
 
 
 def probe_configs(
-    configs: list[ClientConfig], *, server: str | None, timeout: float, jobs: int
+    configs: list[ClientConfig],
+    *,
+    server: str | None,
+    timeout: float,
+    jobs: int,
+    deep: bool = False,
 ) -> list[HandshakeResult]:
     """Start at most jobs probes at once and report them in discovery order."""
     tasks = [
@@ -236,7 +244,8 @@ def probe_configs(
 
     def run(pair: tuple[ClientConfig, ServerSpec]) -> HandshakeResult:
         cfg, spec = pair
-        result = probe_server(cfg.client_id, spec, timeout=timeout)
+        options = {"deep": True} if deep else {}
+        result = probe_server(cfg.client_id, spec, timeout=timeout, **options)
         result.config_path = str(cfg.path)
         result.scope = cfg.scope
         return result

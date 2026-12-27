@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-remedy"
-version = "0.4.0"
+version = "0.5.0.dev0"
 description = "Diagnose, compare, live-probe, audit, fix, and sync MCP server configurations across AI coding clients (Windows-first, cross-platform)."
 readme = "README.md"
 license = "MIT"

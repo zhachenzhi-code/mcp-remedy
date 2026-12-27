@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "demo": {
+      "command": "example-server",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "MODE": "demo"
+      }
+    },
+    "docs": {
+      "url": "https://docs.example.test/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:MCP_SAMPLE_TOKEN}"
+      }
+    }
+  }
+}

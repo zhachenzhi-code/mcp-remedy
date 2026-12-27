@@ -29,8 +29,9 @@ from .report import validate_report_path, write_report
 from .rules import list_rules
 from .storage import validate_file_path
 from .sync import compare_configs, execute_sync
-from .templates import build_server, list_templates
+from .templates import build_self, build_server, list_templates
 from .tokens import audit_probes
+from .tool_checks import probe_issues
 from .ui import (
     Theme,
     format_audit,
@@ -136,12 +137,15 @@ def _cmd_check(args: argparse.Namespace, theme: Theme) -> int:
 
     issues = diagnose_configs(configs)
     probes = (
-        probe_configs(configs, server=args.server, timeout=args.timeout, jobs=args.jobs)
-        if args.probe
+        probe_configs(
+            configs, server=args.server, timeout=args.timeout, jobs=args.jobs, deep=args.deep
+        )
+        if args.probe or args.deep
         else []
     )
 
     audit_report = audit_probes(probes) if probes else None
+    issues.extend(probe_issues(probes))
     report_written: Path | None = None
     if getattr(args, "report", None):
         report_written = write_report(
@@ -442,7 +446,26 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
 
 def _cmd_sync(args: argparse.Namespace, theme: Theme) -> int:
-    if args.command == "add":
+    if args.command == "self-install":
+        if args.target not in CLIENT_REGISTRY and Path(args.target).suffix.lower() not in (
+            ".json",
+            ".jsonc",
+            ".toml",
+        ):
+            raise ValueError(
+                "Choose a supported client ID or a .json, .jsonc or .toml config path."
+            )
+        spec = build_self(args.name)
+        source = ClientConfig(
+            "self",
+            "mcp-remedy",
+            Path("mcp-remedy"),
+            "json_mcp_servers",
+            scope="custom",
+            exists=True,
+            servers={spec.name: spec},
+        )
+    elif args.command == "add":
         spec = build_server(
             args.template,
             name=args.name,
@@ -474,6 +497,13 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme) -> int:
     if target.exists and target.parse_error:
         return _error(args, f"target configuration has parse error: {target.parse_error}", 1)
 
+    if args.command == "self-install" and spec.name in target.servers and not args.overwrite:
+        from .sync import changed_fields
+
+        if changed_fields(spec, target.servers[spec.name]):
+            raise ValueError(
+                "Server name already in use. Choose --name or preview --overwrite --dry-run."
+            )
     if args.command == "diff":
         if not target.exists:
             return _error(args, f"Target configuration not found: {target.path}")
@@ -504,12 +534,15 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme) -> int:
         backup=not args.no_backup,
     )
 
+    if args.command == "self-install" and not args.json:
+        _safe_print("Launch argv " + json.dumps([spec.command, *spec.args], ensure_ascii=False))
     if args.json:
         _safe_print(
             _json(
                 {
                     "dry_run": args.dry_run,
                     "source": str(source.path),
+                    **({"launch": spec.to_dict()} if args.command == "self-install" else {}),
                     "target": str(target.path),
                     "actions": [a.to_dict() for a in actions],
                     "backup": str(backup_path) if backup_path else None,
@@ -587,7 +620,16 @@ def build_parser() -> argparse.ArgumentParser:
     load.add_argument("bundle")
     load.add_argument("--only", help="Comma-separated server names.")
     load.set_defaults(exclude=None, include_disabled=True)
-    for command in (add, load):
+    register = sub.add_parser(
+        "self-install",
+        help="Register mcp-remedy serve in one client or file.",
+        allow_abbrev=False,
+    )
+    register.add_argument(
+        "--name", default="mcp-remedy", help="Alias for the diagnostic server."
+    )
+    register.set_defaults(only=None, exclude=None, include_disabled=False)
+    for command in (add, load, register):
         command.add_argument("--to", dest="target", required=True, help="Client ID or file.")
         command.add_argument("--dry-run", action="store_true", help="Validate without writing.")
         command.add_argument(
@@ -642,6 +684,11 @@ def build_parser() -> argparse.ArgumentParser:
             help="Only read configs under this workspace. Ignore global profiles.",
         )
         p_check.add_argument("--file", help="Check a specific config file.")
+        p_check.add_argument(
+            "--deep",
+            action="store_true",
+            help="Implies --probe. Also ping and list advertised resources and prompts.",
+        )
         p_check.add_argument("--server", help="Filter to a single server name.")
         p_check.add_argument(
             "--probe",
@@ -864,7 +911,7 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_templates(args)
         if args.command == "export":
             return _cmd_export(args)
-        if args.command in ("sync", "diff", "add", "import"):
+        if args.command in ("sync", "diff", "add", "import", "self-install"):
             return _cmd_sync(args, theme)
         if args.command == "restore":
             return _cmd_restore(args, theme)

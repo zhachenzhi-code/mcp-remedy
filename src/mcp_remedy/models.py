@@ -31,6 +31,7 @@ class ToolSchema:
     description: str = ""
     input_schema: dict[str, Any] = field(default_factory=dict)
     estimated_tokens: int = 0
+    findings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -193,6 +194,10 @@ class HandshakeResult:
     stderr: str | None = None
     config_path: str | None = None
     pages: int = 0
+    resource_count: int | None = None
+    prompt_count: int | None = None
+    ping_ms: float | None = None
+    timings_ms: dict[str, list[float]] = field(default_factory=dict)
     scope: str = "custom"
 
     def to_dict(self) -> dict[str, Any]:

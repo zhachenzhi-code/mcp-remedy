@@ -23,6 +23,23 @@
 
 ---
 
+## v0.5 开发预览
+
+在长期保留的虚拟环境中，从当前源码目录运行 `python -m pip install -e .`。以下示例使用开发版，Python 3.11 及以上仅用标准库。
+
+```sh
+mcp-remedy check --file ./trusted.json
+mcp-remedy check --file ./trusted.json --deep --json --report checks.sarif
+mcp-remedy self-install --to cursor --dry-run
+mcp-remedy self-install --to cursor
+```
+
+- 静态 `check` 新增 `SEC003`–`SEC007`，检查 npx/uvx 版本锁定、文件系统授权范围、危险 shell 和容器参数、远程传输及环境变量。疑似公网 HTTPS 地址未显式配置凭据时只给出信息提示，客户端可能单独管理 OAuth 登录。
+- `check --probe` 增加可疑工具指令检查（`SEC008`），命中时隐藏描述原文。`PROTO001`–`PROTO004` 分别检查常见 Schema 结构错误、描述缺失或超过 1,200 字符、嵌套超过 8 层、必填字段未声明。这些规则用于初筛，未覆盖完整 JSON Schema 规范，也不会下载外部引用。
+- `check --deep` 包含普通探测，额外执行 `ping`，根据服务端声明的能力分页列出资源和提示词。JSON 中的 `timings_ms` 记录每次请求的耗时。MCP 工具 `check_configs` 也接受 `deep: true`。**仅对可信配置运行探测**，它可能启动本地程序并携带凭据访问远端。探测不会调用工具或读取资源内容。
+- HTTP 401/403 诊断会分析 Bearer 响应。深度探测遇到 Bearer 401 时还可读取同源 HTTPS 受保护资源元数据，不转发凭据、不跟随重定向、不代为登录。
+- `self-install` 将 `mcp-remedy serve` 注册到[支持的客户端](docs/compatibility.md)或指定的 JSON、JSONC、TOML 文件。先用 `--dry-run` 预览目标。默认备份已有文件，重复注册相同条目会跳过写入。遇到重名可用 `--name` 改名，或用 `--overwrite --dry-run` 预览覆盖。请保留注册时使用的 Python 环境和软件包。
+
 ## v0.4.0 核心新功能
 
 可直接通过 PyPI 免安装运行（Python 3.11 及以上只用标准库，3.10 需要 `tomli`）：
@@ -41,7 +58,7 @@ mcp-remedy rules WIN001
 mcp-remedy rules --json
 ```
 
-列出全部 20 条诊断规则（`MCP000`–`MCP012`、`WIN001`–`WIN003`、`SEC001`–`SEC002`、`DUP001`、`TOOL001`、`PROBE001`）的严重级别、自动修复能力、成因说明、修复建议与前后示例，同时在 `mcp-remedy serve`（`list_rules` 工具）和 SARIF 2.1.0 报告中复用。
+当前分支列出 30 条诊断规则（`MCP000`–`MCP008`、`MCP010`–`MCP012`、`WIN001`–`WIN003`、`SEC001`–`SEC008`、`PROTO001`–`PROTO004`、`DUP001`、`TOOL001`、`PROBE001`）的严重级别、自动修复能力、成因说明、修复建议与前后示例，同时在 `mcp-remedy serve`（`list_rules` 工具）和 SARIF 2.1.0 报告中复用。
 
 ### 从离线模板添加服务
 

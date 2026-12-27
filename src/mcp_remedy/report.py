@@ -34,6 +34,19 @@ def _markdown(value: str, secrets: tuple[str, ...]) -> str:
     return " ".join(escaped.splitlines())
 
 
+def _probe_note(probe: HandshakeResult) -> str:
+    if not probe.ok:
+        return probe.error or "Failed"
+    pieces = [f"{probe.server_name_reported or ''} {probe.server_version or ''}".strip()]
+    if probe.ping_ms is not None:
+        pieces.append(f"ping {probe.ping_ms:.1f} ms")
+    for key, value in (("resources", probe.resource_count), ("prompts", probe.prompt_count)):
+        if value is not None:
+            times = probe.timings_ms.get(key + "/list", [])
+            pieces.append(f"{value} {key} ({len(times)} pages, {sum(times):.1f} ms)")
+    return " · ".join(filter(None, pieces))
+
+
 def render_markdown_report(
     configs: list[ClientConfig],
     issues: list[DiagnosticIssue],
@@ -99,12 +112,7 @@ def render_markdown_report(
             status = "PASS" if p.ok else "FAIL"
             tools_str = str(p.tool_count) if p.tool_count is not None else "-"
             tok_str = str(p.estimated_tokens) if p.ok and p.estimated_tokens else "-"
-            note = (
-                f"{p.server_name_reported or ''} {p.server_version or ''}".strip()
-                if p.ok
-                else p.error or "Failed"
-            )
-            note = _markdown(note, secrets)
+            note = _markdown(_probe_note(p), secrets)
             lines.append(
                 f"| `{status}` | `{p.client_id}` | `{_markdown(p.server_name, secrets)}` | `{p.transport}` | {p.latency_ms:.0f}ms | {tools_str} | {tok_str} | {note} |"
             )
@@ -170,11 +178,7 @@ def render_html_report(
     for p in probes:
         cls = "ok" if p.ok else "err"
         badge = "PASS" if p.ok else "FAIL"
-        note = (
-            f"{p.server_name_reported or ''} {p.server_version or ''}".strip()
-            if p.ok
-            else p.error or "Failed"
-        )
+        note = _probe_note(p)
         probe_rows.append(
             f"<tr><td><span class='badge {cls}'>{badge}</span></td>"
             f"<td>{e(p.client_id)}</td>"

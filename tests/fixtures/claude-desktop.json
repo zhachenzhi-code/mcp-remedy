@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "demo": {
+      "command": "example-server",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "MODE": "demo"
+      }
+    }
+  },
+  "preferences": {
+    "quickEntryShortcut": "Alt+Space"
+  }
+}

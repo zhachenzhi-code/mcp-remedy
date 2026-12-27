@@ -1,0 +1,12 @@
+model = "example"
+
+[mcp_servers.demo]
+command = "example-server"
+args = ["--stdio"]
+startup_timeout_sec = 12
+[mcp_servers.demo.env]
+MODE = "demo"
+
+[mcp_servers.docs]
+url = "https://docs.example.test/mcp"
+bearer_token_env_var = "MCP_SAMPLE_TOKEN"

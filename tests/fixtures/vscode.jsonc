@@ -1,0 +1,16 @@
+// Example configuration for vscode
+{
+  "servers": {
+    "demo": {
+      "type": "stdio",
+      "command": "example-server",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "MODE": "demo"
+      }
+    }
+  },
+  "inputs": []
+}

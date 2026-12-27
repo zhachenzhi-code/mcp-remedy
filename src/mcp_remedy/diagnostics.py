@@ -12,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 from . import rules
 from .endpoints import valid_http_url
 from .models import ClientConfig, DiagnosticIssue, ServerSpec
+from .security import inspect_launch
 from .sync import changed_fields
 
 WINDOWS_BATCH_RUNNERS = {"npx", "npm", "pnpm", "pnpx", "yarn", "bunx"}
@@ -325,6 +326,8 @@ def diagnose_server(
                     suggestion="Trim whitespace around the URL.",
                 )
             )
+
+    issues.extend(inspect_launch(cfg, spec))
 
     # Secret hygiene checks across env and headers
     for env_key, env_val in spec.env.items():

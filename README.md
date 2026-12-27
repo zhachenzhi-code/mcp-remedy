@@ -23,6 +23,23 @@ Start with a static check, inspect the findings, then probe a trusted server or 
 
 ---
 
+## 0.5 development preview
+
+Install this checkout into a persistent virtual environment with `python -m pip install -e .`. The examples below use the development build. Python 3.11+ needs only the standard library.
+
+```sh
+mcp-remedy check --file ./trusted.json
+mcp-remedy check --file ./trusted.json --deep --json --report checks.sarif
+mcp-remedy self-install --to cursor --dry-run
+mcp-remedy self-install --to cursor
+```
+
+- Static `check` flags unpinned npx/uvx packages, broad filesystem access, risky shell and container arguments, remote transport risks and missing environment variables (`SEC003`–`SEC007`). A public-looking HTTPS URL without visible credentials gets an informational note. Clients can manage OAuth outside their config files.
+- `check --probe` scans tool descriptions for suspicious instructions (`SEC008`). Flagged descriptions are withheld. `PROTO001`–`PROTO004` check common schema errors, missing or long descriptions (over 1,200 characters), nesting beyond eight levels and required names without matching properties. These checks are heuristics. They do not resolve external references or fully validate JSON Schema.
+- `check --deep` includes `--probe`, sends `ping` and paginates advertised resources and prompts. The JSON output includes `timings_ms` per request. The MCP tool `check_configs` accepts `deep: true`. Probes can start configured programs and send credentials. **Use only trusted configurations.** Probes never invoke tools or read resource contents.
+- HTTP 401/403 diagnostics interpret Bearer challenges. A deep probe can also check same-origin HTTPS protected resource metadata after a Bearer 401, without forwarding credentials, following redirects or initiating login.
+- `self-install` registers `mcp-remedy serve` in a [supported client](docs/compatibility.md) or an explicit JSON, JSONC or TOML file. Preview the target first. Repeating the same registration skips writes. Existing files are backed up by default. For a conflicting entry, use `--name` or preview `--overwrite --dry-run`. Keep the registered interpreter and package installed.
+
 ## What's new in v0.4.0
 
 Run directly from PyPI with `uvx mcp-remedy` (Python 3.11+ uses only the standard library; Python 3.10 requires `tomli`):
@@ -41,7 +58,7 @@ mcp-remedy rules WIN001
 mcp-remedy rules --json
 ```
 
-Lists all 20 diagnostic rule codes (`MCP000`–`MCP012`, `WIN001`–`WIN003`, `SEC001`–`SEC002`, `DUP001`, `TOOL001`, `PROBE001`) with severity, auto-fix support, rationale, remediation guidance, and examples — also exposed via the `list_rules` tool in `mcp-remedy serve` and embedded in SARIF 2.1.0 reports.
+The current branch lists 30 diagnostic rules (`MCP000`–`MCP008`, `MCP010`–`MCP012`, `WIN001`–`WIN003`, `SEC001`–`SEC008`, `PROTO001`–`PROTO004`, `DUP001`, `TOOL001`, `PROBE001`) with severity, auto-fix support, rationale, remediation guidance, and examples — also exposed via the `list_rules` tool in `mcp-remedy serve` and embedded in SARIF 2.1.0 reports.
 
 ### Compare clients at a glance
 

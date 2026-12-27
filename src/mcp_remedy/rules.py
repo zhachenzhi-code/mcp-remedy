@@ -180,6 +180,96 @@ SEC002 = Rule(
     "Use the client's credential provider or environment reference. Rotate exposed tokens.",
     'Before: "Authorization":"Bearer example-literal-value"\nAfter: "Authorization":"Bearer ${env:TOKEN}"',
 )
+SEC003 = Rule(
+    "SEC003",
+    "Unpinned package launch",
+    "warning",
+    False,
+    "A package runner can resolve a different release each time the server starts.",
+    "Review the package and pin an exact release in the launch command.",
+    "npx demo@1.2.3 or uvx demo==1.2.3",
+)
+SEC004 = Rule(
+    "SEC004",
+    "Broad filesystem access",
+    "warning",
+    False,
+    "The filesystem server appears to expose a volume root or a home directory.",
+    "Grant access only to the specific project directory needed.",
+    "Use /work/project instead of /.",
+)
+SEC005 = Rule(
+    "SEC005",
+    "Sensitive launch options",
+    "warning",
+    False,
+    "Shell interpretation, privileged containers or host mounts can expand access.",
+    "Prefer direct argv execution and narrow, unprivileged mounts. Review shell syntax.",
+    "Run the executable directly with separate arguments.",
+)
+SEC006 = Rule(
+    "SEC006",
+    "Remote transport or authentication review",
+    "warning",
+    False,
+    "Non-loopback HTTP lacks transport encryption. Public HTTPS may rely on external credentials.",
+    "Prefer HTTPS and verify how the client authenticates. Public read-only endpoints can be intentional.",
+    "Use https://example.org/mcp with a client credential provider.",
+)
+SEC007 = Rule(
+    "SEC007",
+    "Unresolved environment reference",
+    "warning",
+    False,
+    "A referenced variable is missing or empty in the checking process. Client environments can differ.",
+    "Set the variable in the launching client or its secret store and check the reference syntax.",
+    "Confirm SERVICE_TOKEN is available for ${env:SERVICE_TOKEN}.",
+)
+SEC008 = Rule(
+    "SEC008",
+    "Suspicious tool description",
+    "warning",
+    False,
+    "A tool description resembles an instruction override or a request for hidden access to secrets.",
+    "Review the provider and tool definition before enabling it. This is a heuristic finding.",
+    "Describe the tool purpose without instructions to override the calling agent.",
+)
+PROTO001 = Rule(
+    "PROTO001",
+    "Invalid or missing tool input schema",
+    "warning",
+    False,
+    "A tool needs an object input schema with well-formed common JSON Schema keywords.",
+    "Check type, properties, items and required. Validate the full schema with a dedicated validator.",
+    '{"type":"object","properties":{}}',
+)
+PROTO002 = Rule(
+    "PROTO002",
+    "Missing or verbose tool description",
+    "warning",
+    False,
+    "Missing descriptions make selection harder. Descriptions over 1200 characters consume more context.",
+    "Describe the purpose, important preconditions and result concisely.",
+    "Find a project by its identifier.",
+)
+PROTO003 = Rule(
+    "PROTO003",
+    "Deeply nested tool schema",
+    "warning",
+    False,
+    "A schema deeper than eight levels can make tool arguments difficult to construct.",
+    "Flatten repeated wrappers or split the tool into smaller operations.",
+    "Prefer a directly accessible project identifier.",
+)
+PROTO004 = Rule(
+    "PROTO004",
+    "Undocumented required property",
+    "warning",
+    False,
+    "A required field is absent from the object's local properties. This can be intentional in composed schemas.",
+    "Document required fields or verify the constraints are supplied by another schema.",
+    '{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}',
+)
 DUP001 = Rule(
     "DUP001",
     "Server definitions differ",
@@ -224,7 +314,8 @@ CATEGORIES = {
         MCP012,
     ),
     "Windows": (WIN001, WIN002, WIN003),
-    "Security": (SEC001, SEC002),
+    "Security": (SEC001, SEC002, SEC003, SEC004, SEC005, SEC006, SEC007, SEC008),
+    "Protocol": (PROTO001, PROTO002, PROTO003, PROTO004),
     "Drift": (DUP001,),
     "Tools": (TOOL001,),
     "Probes": (PROBE001,),

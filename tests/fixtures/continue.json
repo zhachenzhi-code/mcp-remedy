@@ -1,0 +1,20 @@
+{
+  "models": [],
+  "experimental": {
+    "modelContextProtocolServers": [
+      {
+        "name": "demo",
+        "transport": {
+          "type": "stdio",
+          "command": "example-server",
+          "args": [
+            "--stdio"
+          ],
+          "env": {
+            "MODE": "demo"
+          }
+        }
+      }
+    ]
+  }
+}
