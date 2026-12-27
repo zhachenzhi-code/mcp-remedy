@@ -6,6 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-zhachenzhi-code-mcp-remedy-b77d0059/badge.svg)](https://www.tensorblock.co/mcp/servers/github-zhachenzhi-code-mcp-remedy-b77d0059)
+
 [English README](README.md)
 
 **面向多 AI 编程客户端的 MCP Server 配置体检、真实握手探测、Token 审计、一键修复与跨端同步 CLI —— Windows 痛点优先，Python 3.11+ 零外部运行时依赖。**

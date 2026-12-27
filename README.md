@@ -6,6 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-zhachenzhi-code-mcp-remedy-b77d0059/badge.svg)](https://www.tensorblock.co/mcp/servers/github-zhachenzhi-code-mcp-remedy-b77d0059)
+
 [中文文档](README.zh-CN.md)
 
 **Diagnose, live-probe, auto-fix, audit, and sync MCP server configurations across AI coding clients — with first-class Windows diagnostics and zero external runtime dependencies on Python 3.11+.**
