@@ -23,7 +23,49 @@ Start with a static check, inspect the findings, then probe a trusted server or 
 
 ---
 
-## 0.5 development preview
+## 0.6 development preview
+
+Install this checkout with `python -m pip install -e .` in a virtual environment. Python 3.11+ still needs only the standard library for the default mode.
+
+### Measure tool costs without starting servers
+
+```sh
+mcp-remedy audit --schema-file docs/examples/tools.json --context-window 200K --strict --budget 12000
+mcp-remedy audit --schema-file docs/examples/tools.json --snapshot before.json
+mcp-remedy audit --schema-file docs/examples/tools.json --baseline before.json --max-growth 200 --json
+```
+
+`--schema-file` accepts a JSON array of tools, a `tools` object or a complete JSON-RPC `result.tools` response. Merge all pages first. Repeat the flag with distinct filenames to audit several servers. Each basename identifies one server. Keep those names stable when comparing snapshots. Offline audits skip config discovery and omit descriptions and schema bodies from the report.
+
+- `--context-window` accepts token counts or decimal sizes such as `128K` (default), `200K` and `1M`. The report shows the largest server's share and how many tokens its removal would save. It flags descriptions over 300 tokens.
+- Repeat `--baseline` to compare multiple snapshots. Any delta greater than `--max-growth` returns exit code 1. `--strict` also fails on duplicate tool names or budget overruns. CLI usage errors, partial input pages and incompatible counters return 2.
+- JSON includes `comparisons` for every baseline and `comparison` for a single baseline. Old snapshots use estimated counts. Exact snapshots require the same encoding when compared.
+
+### Optional precise counting
+
+Run the first two commands once while online to install the extra and populate the [tiktoken vocabulary cache](https://github.com/openai/tiktoken/blob/main/tiktoken/load.py). Keep `TIKTOKEN_CACHE_DIR` consistent if configured.
+
+```sh
+python -m pip install -e ".[tiktoken]"
+python -c "import tiktoken as t; t.get_encoding('o200k_base'); t.get_encoding('cl100k_base')"
+mcp-remedy audit --schema-file docs/examples/tools.json --tokenizer o200k_base --require-exact
+```
+
+The default estimator includes a 12-token allowance per tool. `exact` counts each compact UTF-8 JSON tool definition separately with the requested encoding, including annotations. Actual client framing and model requests can change billing. If the library or vocabulary is unavailable, the report warns and falls back to `estimated`. `--require-exact` stops instead. The live `audit_tokens` MCP tool also accepts `tokenizer`, `require_exact` and an integer `context_window`.
+
+### Preview repairs
+
+```sh
+mcp-remedy fix --file ./trusted.json --dry-run
+mcp-remedy fix --file ./trusted.json --pin-versions docs/examples/pins.json --dry-run
+mcp-remedy fix --file ./trusted.json --extract-secrets --dry-run --json
+```
+
+`fix` converts unambiguous string booleans, removes empty optional fields and can unwrap literal quotes around existing absolute Windows executable paths. Review enable flags before applying. `--pin-versions` accepts a [reviewed local version map](docs/examples/pins.json) for bare or `@latest` npx/uvx packages. It skips explicit ranges and unknown packages without querying registries.
+
+`--extract-secrets` is opt-in for recognized literal stdio environment credentials. Configure the named variables in your client first. Confirm its placeholder syntax, especially with generic JSON files. Codex uses [`env_vars` forwarding](https://developers.openai.com/codex/mcp/). No raw values are printed or written to a new `.env` file. Protect backups because they contain the original values. With `--no-backup`, a write requires matching environment values. Remove `--dry-run` only after reviewing the changes.
+
+## 0.5 features
 
 Install this checkout into a persistent virtual environment with `python -m pip install -e .`. The examples below use the development build. Python 3.11+ needs only the standard library.
 
@@ -168,7 +210,7 @@ mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 -
 - Review configs before running `--probe` or `audit`. Both can start programs with your environment and contact remote endpoints using configured credentials. Static `check`, `scan` and `diff` do neither. Do not run live probes on untrusted contributions.
 - `-j` accepts 1–32 workers and defaults to one. Output follows discovery order. Servers advertising tools are queried across pages. A probe rejects responses larger than 4 MiB, more than 100 tool pages or more than 10,000 tools.
 - HTTP probes use configured headers and Codex environment references. They do not open OAuth login flows, follow redirects or implement every client's variable interpolation. Reports and JSON mask common credentials on a best-effort basis. Review every file before sharing.
-- An audit snapshot records client, scope, server and tool names and estimated token counts. It omits paths, arguments and descriptions. A snapshot needs a new JSON path and a complete audit. Compare the same selection each time. Counts are summed across selected configs, including duplicate tools. `--max-growth 200` fails only for growth above 200 tokens or other errors. Estimates are independent of a specific model tokenizer.
+- An audit snapshot records client, scope, server and tool names and token counts with the selected tokenizer. It omits paths, arguments and descriptions. A snapshot needs a new JSON path and a complete audit. Compare the same selection each time. Counts are summed across selected configs, including duplicate tools. `--max-growth 200` fails only for growth above 200 tokens or other errors. Estimates are independent of a specific model tokenizer.
 - See [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [OpenCode configuration](https://opencode.ai/docs/mcp-servers/) and [Copilot CLI configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) for format details.
 
 ---

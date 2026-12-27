@@ -9,6 +9,7 @@ from typing import Any
 
 from . import __version__
 from .backup import list_backups
+from .counting import select_counter
 from .diagnostics import diagnose_configs
 from .discovery import CLIENT_REGISTRY, discover_configs, resolve_endpoint
 from .handshake import probe_configs
@@ -100,6 +101,18 @@ TOOLS = {
                 **_SELECTION,
                 **_LIVE,
                 "budget": {"type": "integer", "minimum": 1, "default": 12000},
+                "context_window": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000,
+                    "default": 128000,
+                },
+                "tokenizer": {
+                    "type": "string",
+                    "enum": ["estimated", "o200k_base", "cl100k_base"],
+                    "default": "estimated",
+                },
+                "require_exact": {"type": "boolean", "default": False},
                 "heavy_threshold": {"type": "integer", "minimum": 1, "default": 400},
             },
         ),
@@ -175,6 +188,9 @@ def _discover(args: dict, backups: bool) -> list[ClientConfig]:
 
 
 def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -> dict:
+    counter = select_counter(
+        args.get("tokenizer", "estimated"), args.get("require_exact", False)
+    )
     probes = []
     if audit_only or args.get("probe") or args.get("deep"):
         probes = probe_configs(
@@ -183,6 +199,7 @@ def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -
             timeout=args.get("timeout", 8),
             jobs=args.get("jobs", 1),
             deep=args.get("deep", False),
+            counter=counter,
         )
     # Subprocess logs may contain arbitrary untrusted data.
     summaries = [{**p.to_dict(), "stderr": None} for p in probes]
@@ -192,6 +209,8 @@ def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -
         audit = audit_probes(
             probes,
             budget=args.get("budget", 12000),
+            counter=counter,
+            context_window=args.get("context_window", 128000),
             heavy_tool_threshold=args.get("heavy_threshold", 400),
         )
         return {

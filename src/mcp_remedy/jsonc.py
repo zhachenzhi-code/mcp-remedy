@@ -104,7 +104,7 @@ def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:
     def visit(start: int, end: int, old: Any, new: Any) -> None:
         if old == new and type(old) is type(new):
             return
-        mapping = isinstance(old, dict) and isinstance(new, dict) and old.keys() <= new.keys()
+        mapping = isinstance(old, dict) and isinstance(new, dict)
         sequence = isinstance(old, list) and isinstance(new, list) and len(old) <= len(new)
         if not mapping and not sequence:
             edits.append((start, end, render(new, indent(start))))
@@ -112,18 +112,35 @@ def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:
         pos = skip(start + 1)
         first = pos
         last_end = start + 1
+        kept = 0
         for idx in range(len(old)):
+            comma = pos
             if idx:
                 pos = skip(pos + 1)
+            item_start = pos
             if mapping:
                 key, pos = decoder.raw_decode(cleaned, pos)
                 pos = skip(skip(pos) + 1)
             else:
                 key = idx
             _, last_end = decoder.raw_decode(cleaned, pos)
-            visit(pos, last_end, old[key], new[key])
+            remove = mapping and key not in new
+            # Keep the separator only between surviving entries. Comments outside
+            # the removed key/value are left at their original offsets.
+            if idx and (remove or not kept):
+                edits.append((comma, comma + 1, ""))
+            if remove:
+                edits.append((item_start, last_end, ""))
+            else:
+                visit(pos, last_end, old[key], new[key])
+                kept += 1
             pos = skip(last_end)
-        if len(new) == len(old):
+        if not kept and not new and old:
+            # strip_jsonc blanked any trailing comma. Locate it outside comments.
+            for token in re.finditer(r"//[^\r\n]*|/\*.*?\*/|,", text[last_end:end], re.DOTALL):
+                if token[0] == ",":
+                    edits.append((last_end + token.start(), last_end + token.end(), ""))
+        if len(new) == kept:
             return
         base = indent(start)
         prefix = indent(first) if old and "\n" in text[start:first] else base + "  "
@@ -137,7 +154,7 @@ def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:
             additions = [render(v, prefix) for v in new[len(old) :]]
         # Insert before the old trailing comma and any following comments.
         block = (
-            ("," if old else "") + newline + prefix + ("," + newline + prefix).join(additions)
+            ("," if kept else "") + newline + prefix + ("," + newline + prefix).join(additions)
         )
         if "\n" not in text[last_end:end]:
             block += newline + base

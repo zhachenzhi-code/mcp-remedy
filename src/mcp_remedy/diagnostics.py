@@ -11,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 
 from . import rules
 from .endpoints import valid_http_url
+from .field_fixes import can_normalize, unquoted_executable
 from .models import ClientConfig, DiagnosticIssue, ServerSpec
 from .security import inspect_launch
 from .sync import changed_fields
@@ -166,6 +167,7 @@ def diagnose_server(
     if bad_fields:
         issues.append(
             rules.MCP008.issue(
+                fixable=can_normalize(spec, cfg),
                 client_id=cfg.client_id,
                 path=path_str,
                 server_name=spec.name,
@@ -252,6 +254,9 @@ def diagnose_server(
             if resolved is None:
                 issues.append(
                     rules.MCP005.issue(
+                        fixable=is_win
+                        and not bad_fields
+                        and unquoted_executable(cmd_clean) is not None,
                         message=f"Command '{cmd_clean}' was not found on PATH or at the specified path.",
                         client_id=cfg.client_id,
                         path=path_str,
@@ -334,6 +339,9 @@ def diagnose_server(
         if _looks_like_plaintext_secret(env_key, env_val):
             issues.append(
                 rules.SEC001.issue(
+                    fixable=spec.transport == "stdio"
+                    and not bad_fields
+                    and bool(re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", env_key)),
                     message=f"Environment variable '{env_key}' appears to contain a hardcoded secret.",
                     client_id=cfg.client_id,
                     path=path_str,

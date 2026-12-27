@@ -269,6 +269,9 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
     lines.append(theme.bold("MCP Context Token Audit"))
     lines.append("")
 
+    if report.counter.warning:
+        lines.append(theme.yellow(report.counter.warning))
+    lines.append(f"  Counting: {report.counter.mode} ({report.counter.name})")
     if report.total_servers == 0:
         lines.append(theme.dim("No reachable MCP servers returned tool schemas."))
         return "\n".join(lines)
@@ -280,10 +283,14 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
     )
     lines.append(
         f"  Grade: {grade_colored}  |  Total: {theme.bold(f'{report.total_tokens:,}')} / "
-        f"{report.budget:,} est. tokens  |  {report.total_tools} tool(s) across {report.total_servers} server(s)"
+        f"{report.budget:,} tokens  |  {report.total_tools} tool(s) across {report.total_servers} server(s)"
     )
     lines.append("")
 
+    lines.append(
+        f"  Context: {report.total_tokens * 100 / report.context_window:.4f}% of {report.context_window:,} tokens"
+    )
+    prefix = "~" if report.counter.mode == "estimated" else ""
     for srv in report.servers:
         bar = _ascii_bar(srv.share_pct, width=18)
         lines.append(
@@ -291,16 +298,31 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
             f"{srv.estimated_tokens:>6,} tok ({srv.share_pct:>4.1f}%)  [{srv.tool_count} tools, {srv.client_id}/{srv.scope}]"
         )
         for tool in srv.heaviest_tools[:2]:
-            lines.append(f"    {theme.dim(f'- {tool.name}: ~{tool.estimated_tokens:,} tok')}")
+            lines.append(
+                f"    {theme.dim(f'- {tool.name}: {prefix}{tool.estimated_tokens:,} tok')}"
+            )
 
     if report.heavy_tools:
         lines.append("")
         lines.append(theme.yellow(f"Heavy Tools ({len(report.heavy_tools)}):"))
         for owner, tool in report.heavy_tools[:8]:
             lines.append(
-                f"  {theme.yellow('[BLOAT]')} {owner} -> {tool.name} (~{tool.estimated_tokens:,} tok)"
+                f"  {theme.yellow('[BLOAT]')} {owner} -> {tool.name} ({prefix}{tool.estimated_tokens:,} tok)"
             )
 
+    if report.recommendations:
+        lines.extend(["", theme.bold("Optimization suggestions")])
+        for row in report.recommendations[:10]:
+            if row["kind"] == "review_server":
+                lines.append(
+                    f"  If unused, disable {row['server']} to save {row['tokens']:,} tokens ({row['share_pct']}% of tools, {row['context_pct']}% of context)."
+                )
+            else:
+                lines.append(
+                    f"  Shorten {row['server']} / {row['tool']} description from {row['description_tokens']:,} to 300 tokens."
+                )
+        if len(report.recommendations) > 10:
+            lines.append("  See --json for the remaining suggestions.")
     if report.duplicate_tools:
         lines.append("")
         lines.append(theme.yellow(f"Duplicate Tool Names ({len(report.duplicate_tools)}):"))

@@ -76,9 +76,9 @@ MCP005 = Rule(
     "MCP005",
     "Command not found",
     "error",
-    False,
+    True,
     "The executable cannot be located in the checked environment or working directory.",
-    "Check installation and PATH, or supply an absolute executable path.",
+    "Check installation and PATH. On Windows fix can remove literal quotes around existing .exe paths.",
     'Before: "command":"my-runner"\nAfter: "command":"/opt/mcp/bin/my-runner"',
 )
 MCP006 = Rule(
@@ -103,9 +103,9 @@ MCP008 = Rule(
     "MCP008",
     "Invalid server fields",
     "error",
-    False,
+    True,
     "Conflicting endpoints or invalid field types can change the meaning of a definition.",
-    "Use one transport, string arguments, string-valued maps and boolean flags.",
+    "Use one transport, string arguments and string-valued maps. Use fix for boolean strings and empty optional fields.",
     'Before: "args":"--stdio", "disabled":"false"\nAfter: "args":["--stdio"], "disabled":false',
 )
 MCP010 = Rule(
@@ -166,9 +166,9 @@ SEC001 = Rule(
     "SEC001",
     "Possible secret in environment",
     "warning",
-    False,
+    True,
     "A literal credential in an environment mapping can leak through shared configuration.",
-    "Use a supported environment reference or secret store. Rotate any exposed key.",
+    "Preview fix --extract-secrets --dry-run and configure the client environment. Rotate exposed keys.",
     'Before: "API_KEY":"example-literal-value"\nAfter: "API_KEY":"${env:API_KEY}"',
 )
 SEC002 = Rule(
@@ -184,9 +184,9 @@ SEC003 = Rule(
     "SEC003",
     "Unpinned package launch",
     "warning",
-    False,
+    True,
     "A package runner can resolve a different release each time the server starts.",
-    "Review the package and pin an exact release in the launch command.",
+    "Review the package. Use fix --pin-versions PINS.json for bare packages or latest tags.",
     "npx demo@1.2.3 or uvx demo==1.2.3",
 )
 SEC004 = Rule(

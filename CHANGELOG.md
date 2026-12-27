@@ -5,7 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 0.5.0.dev0
+## [Unreleased] — 0.6.0.dev0
+
+### Added
+
+- Audit complete tools/list JSON exports offline, compare repeated baselines and enforce token growth against each one.
+- Select cached o200k_base or cl100k_base through the optional tiktoken extra. Report counting mode, context usage, potential savings and long descriptions.
+- Normalize boolean flags and empty optional fields. Preview Windows executable quote fixes, offline version pins and opt-in extraction of literal environment credentials.
+- Preserve JSONC comments around removed properties. Refuse conflicting secret mappings and guard unbacked credential extraction.
+
+### Changed
+
+- Keep CLI dispatch in `cli.py` and split command handlers, argument definitions and format adapters into dedicated modules.
+- Store the tokenizer in snapshots, treating existing v1 snapshots as estimated. Compare only compatible counting methods.
+
+## 0.5.0.dev0 (development)
 
 ### Added
 

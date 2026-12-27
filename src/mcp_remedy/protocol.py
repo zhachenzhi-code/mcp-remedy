@@ -6,9 +6,9 @@ import time
 from typing import Any, Protocol
 
 from . import __version__
+from .counting import ESTIMATOR, Counter
 from .models import HandshakeResult
 from .tokens import parse_tool_schemas
-from .tool_checks import lint_tool
 
 MCP_PROTOCOL_VERSION = "2025-11-25"
 SUPPORTED = {MCP_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05"}
@@ -46,7 +46,11 @@ def request(session: TransportSession, seq: int, method: str, params: dict) -> d
 
 
 def handshake(
-    session: TransportSession, result: HandshakeResult, *, deep: bool = False
+    session: TransportSession,
+    result: HandshakeResult,
+    *,
+    deep: bool = False,
+    counter: Counter = ESTIMATOR,
 ) -> None:
     seq = 0
 
@@ -106,12 +110,7 @@ def handshake(
             if count > MAX_TOOLS:
                 raise ValueError(f"{method}: too many {kind}")
             if kind == "tools":
-                parsed = parse_tool_schemas(items)
-                for raw, tool in zip(items, parsed):
-                    tool.findings = lint_tool(raw)
-                    if "SEC008" in tool.findings:
-                        tool.description = "[Withheld: SEC008]"
-                tools.extend(parsed)
+                tools.extend(parse_tool_schemas(items, counter))
                 result.pages += 1
             if "nextCursor" not in response:
                 return count
