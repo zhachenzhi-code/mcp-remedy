@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/zhachenzhi-code/mcp-remedy/actions/workflows/ci.yml/badge.svg)](https://github.com/zhachenzhi-code/mcp-remedy/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/mcp-remedy.svg)](https://pypi.org/project/mcp-remedy/)
+[![Glama MCP Server](https://glama.ai/mcp/servers/zhachenzhi-code/mcp-remedy/badges/score.svg)](https://glama.ai/mcp/servers/zhachenzhi-code/mcp-remedy)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
 
@@ -305,6 +306,17 @@ mcp-remedy restore --client cursor
 - `0`: All checks passed (or only info/warnings when `--strict` is not set).
 - `1` for diagnostic errors, incomplete audits, exceeded growth limits or differences reported by `diff`. Strict mode also flags check warnings, audit budget overruns and duplicate tool names.
 - `2`: Invalid CLI arguments or target file not found.
+
+---
+
+## Glama MCP Server Listing
+
+View **[mcp-remedy on Glama](https://glama.ai/mcp/servers/zhachenzhi-code/mcp-remedy)** to:
+
+- Browse the server's tools and check its quality and maintenance score
+- Test the server online using [MCP Inspector](https://glama.ai/mcp/inspector)
+
+[![mcp-remedy MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/zhachenzhi-code/mcp-remedy/badges/card.svg)](https://glama.ai/mcp/servers/zhachenzhi-code/mcp-remedy)
 
 ---
 
