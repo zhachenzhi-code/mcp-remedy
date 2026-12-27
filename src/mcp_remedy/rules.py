@@ -323,8 +323,11 @@ CATEGORIES = {
 RULES = {rule.code: rule for group in CATEGORIES.values() for rule in group}
 
 
-def get_rule(code: str) -> Rule:
+def get_rule(code: str, extra: tuple[Rule, ...] = ()) -> Rule:
     key = code.strip().upper()
+    for rule in extra:
+        if key == rule.code:
+            return rule
     if key not in RULES:
         match = get_close_matches(key, RULES, n=1)
         hint = (
@@ -336,7 +339,7 @@ def get_rule(code: str) -> Rule:
     return RULES[key]
 
 
-def list_rules(code: str | None = None) -> dict:
+def list_rules(code: str | None = None, extra: tuple[Rule, ...] = ()) -> dict:
     if code is not None:
-        return {"rule": asdict(get_rule(code))}
-    return {"rules": [asdict(rule) for rule in RULES.values()]}
+        return {"rule": asdict(get_rule(code, extra))}
+    return {"rules": [asdict(rule) for rule in (*RULES.values(), *extra)]}

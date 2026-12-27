@@ -16,6 +16,7 @@ from .discovery import CLIENT_REGISTRY
 from .handshake import probe_configs
 from .matrix import server_matrix
 from .models import ClientConfig, HandshakeResult, ServerSpec, ToolSchema
+from .policy import DEFAULT, Policy
 from .redaction import protected_values, scrub
 from .report import render_html_report, render_markdown_report, render_sarif_report
 from .rules import PROBE001, get_rule, list_rules
@@ -97,8 +98,10 @@ class Dashboard:
         timeout=8.0,
         jobs=1,
         budget=12000,
+        policy: Policy = DEFAULT,
     ):
         self.load = load
+        self.policy = DEFAULT if demo else policy
         self.demo = demo
         self.allow_probes = allow_probes and not demo
         self.timeout, self.jobs, self.budget = timeout, jobs, budget
@@ -130,8 +133,8 @@ class Dashboard:
 
         # Strip raw messages that may include commands, local paths or server-controlled data.
         issues = []
-        for issue in self.issues + probe_issues(self.probes):
-            rule = get_rule(issue.code)
+        for issue in self.policy.apply(self.configs, self.issues + probe_issues(self.probes)):
+            rule = get_rule(issue.code, self.policy.rules)
             issues.append(
                 replace(
                     issue,
@@ -165,7 +168,9 @@ class Dashboard:
     def export(self, ext: str) -> str:
         issues, probes, audit = self._safe_results()
         if ext == "sarif":
-            text = render_sarif_report(self.configs, issues, probes, anonymous=True)
+            text = render_sarif_report(
+                self.configs, issues, probes, anonymous=True, extra=self.policy.rules
+            )
             if not self.demo:
                 return text
             payload = json.loads(text)
@@ -218,7 +223,10 @@ class Dashboard:
             "allowProbes": self.allow_probes,
             "updated": self.updated,
             "revision": self.revision,
-            "registry": {k: v.client_name for k, v in CLIENT_REGISTRY.items()},
+            "registry": {
+                **{k: v.client_name for k, v in CLIENT_REGISTRY.items()},
+                **{c.client_id: c.client_name for c in self.policy.clients},
+            },
             "matrix": matrix,
             "ids": [c.client_id for c in self.configs],
             "active": sum(not s.disabled for c in self.configs for s in c.servers.values()),
@@ -231,7 +239,7 @@ class Dashboard:
                 }
                 for i in issues
             ],
-            "rules": list_rules()["rules"],
+            "rules": list_rules(extra=self.policy.rules)["rules"],
             "tokens": {
                 "total": audit.total_tokens,
                 "tools": audit.total_tools,

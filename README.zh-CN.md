@@ -12,7 +12,18 @@
 
 ![本地面板演示数据，展示服务矩阵、Token 分布及诊断告警](docs/dashboard-zh.png)
 
-## v0.7 开发预览
+## v1.0 开发预览
+
+新增 CLI、JSON 输出、Bundle v1 和 7 个 MCP 工具的[兼容性契约](docs/v1.md)。通过 [TOML 示例](docs/examples/team.toml) 声明团队客户端、私有规则和按服务限定的豁免。仅在显式传入 `--config` 时加载，请先审核路径及规则。示例只做静态检查，预期返回一条 TEAM001 告警。
+
+```sh
+mcp-remedy --config docs/examples/team.toml check --client team --json
+mcp-remedy contract outputs
+```
+
+可用 `contract cli`、`contract outputs`、`contract bundle` 和 `contract tools` 离线查看各契约。开发版尚未发布。
+
+## v0.7 功能
 
 在浏览器里对比多个客户端的服务定义，查看规则说明和工具上下文占用。在当前源码目录中运行以下命令即可试用演示数据。
 

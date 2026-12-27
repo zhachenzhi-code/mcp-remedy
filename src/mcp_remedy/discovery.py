@@ -10,6 +10,7 @@ from typing import Literal
 
 from .models import ClientConfig, ConfigFormat
 from .parsers import load_client_config
+from .storage import validate_file_path
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,23 @@ class ClientDescriptor:
     client_id: str
     client_name: str
     config_format: ConfigFormat
+
+
+@dataclass(frozen=True)
+class ExtraClient(ClientDescriptor):
+    path: Path
+
+    def config(self, *, workspace: bool = False) -> ClientConfig:
+        validate_file_path(self.path)
+        cfg = ClientConfig(
+            self.client_id,
+            self.client_name,
+            self.path,
+            self.config_format,
+            scope="workspace" if workspace else "custom",
+            exists=self.path.is_file(),
+        )
+        return load_client_config(cfg) if cfg.exists else cfg
 
 
 CLIENT_REGISTRY: dict[str, ClientDescriptor] = {
@@ -148,8 +166,11 @@ def get_primary_config_path(
     return (existing or paths)[0], desc.config_format, desc.client_name
 
 
-def resolve_endpoint(value: str) -> ClientConfig:
+def resolve_endpoint(value: str, *, extra: tuple[ExtraClient, ...] = ()) -> ClientConfig:
     """Resolve a global client ID or a user-supplied file, including new targets."""
+    for client in extra:
+        if value == client.client_id:
+            return client.config()
     if value not in CLIENT_REGISTRY:
         return load_custom_config(Path(value))
     path, fmt, name = get_primary_config_path(value)
@@ -189,15 +210,17 @@ def discover_configs(
     clients: list[str] | None = None,
     workspace: Path | None = None,
     include_missing: bool = False,
+    extra: tuple[ExtraClient, ...] = (),
     workspace_only: bool = False,
     platform: str | None = None,
     home: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> list[ClientConfig]:
     """Discover and load MCP configs for requested (or all) AI clients."""
-    selected = clients if clients else list(CLIENT_REGISTRY.keys())
+    extensions = {client.client_id: client for client in extra}
+    selected = clients if clients else [*CLIENT_REGISTRY, *extensions]
     for cid in selected:
-        if cid not in CLIENT_REGISTRY:
+        if cid not in CLIENT_REGISTRY and cid not in extensions:
             supported = ", ".join(sorted(CLIENT_REGISTRY.keys()))
             raise ValueError(f"Unknown client '{cid}'. Supported: {supported}")
 
@@ -238,6 +261,18 @@ def discover_configs(
         results.append(cfg)
 
     for cid in selected:
+        if cid in extensions:
+            client = extensions[cid]
+            if workspace_only and root and not client.path.resolve().is_relative_to(root):
+                continue
+            if any(client.path.resolve() == cfg.path.resolve() for cfg in results):
+                raise ValueError(
+                    "A custom client duplicates a discovered path. Select one client explicitly."
+                )
+            cfg = client.config(workspace=workspace_only)
+            if cfg.exists or include_missing:
+                results.append(cfg)
+            continue
         for p in global_map.get(cid, []):
             _add(cid, p, "global")
         for p in ws_map.get(cid, []):

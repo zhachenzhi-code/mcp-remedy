@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "repo": {"url": "https://repo.example.test/mcp"},
+    "repo-sandbox": {"url": "https://sandbox.example.test/mcp"}
+  }
+}

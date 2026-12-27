@@ -13,7 +13,7 @@ from . import __version__
 from .jsonc import strip_jsonc
 from .models import ClientConfig, DiagnosticIssue, HandshakeResult
 from .redaction import protected_values, redact_secrets, scrub
-from .rules import PROBE001, RULES
+from .rules import PROBE001, RULES, Rule
 from .storage import replace_file, validate_file_path
 from .tokens import TokenAuditReport
 
@@ -313,6 +313,7 @@ def render_sarif_report(
     probes: list[HandshakeResult],
     *,
     anonymous: bool = False,
+    extra: tuple[Rule, ...] = (),
 ) -> str:
     """Render GitHub-compatible findings anchored to server definitions where possible."""
     secrets = protected_values(configs)
@@ -322,12 +323,13 @@ def render_sarif_report(
     bases = {}
     rules = []
     indices = {}
+    catalog = {**RULES, **{r.code: r for r in extra}}
     results = []
 
     def finding(code: str, level: str, message: str, path: str, server: str | None) -> None:
         if code not in indices:
             indices[code] = len(rules)
-            rule = RULES.get(code)
+            rule = catalog.get(code)
             default = rule.default_severity if rule else level
             descriptor = {
                 "id": code,
@@ -417,12 +419,14 @@ def write_report(
     issues: list[DiagnosticIssue],
     probes: list[HandshakeResult],
     audit: TokenAuditReport | None = None,
+    *,
+    extra: tuple[Rule, ...] = (),
 ) -> Path:
     """Infer the report format from the file extension and publish atomically."""
     validate_report_path(out_path, configs)
     previous = out_path.read_bytes() if out_path.exists() else None
     if out_path.suffix.lower() == ".sarif":
-        content = render_sarif_report(configs, issues, probes)
+        content = render_sarif_report(configs, issues, probes, extra=extra)
     elif out_path.suffix.lower() in (".html", ".htm"):
         content = render_html_report(configs, issues, probes, audit)
     else:

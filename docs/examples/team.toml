@@ -1,0 +1,24 @@
+version = 1
+ignore = ["WIN003"]
+
+[clients.team]
+name = "Team workspace"
+path = "team-mcp.json"
+format = "json_mcp_servers"
+
+[[rules]]
+code = "TEAM001"
+title = "Team identity required"
+severity = "warning"
+field = "env"
+operator = "missing"
+value = "TEAM_ID"
+client = "team"
+server = "repo*"
+remediation = "Define TEAM_ID in the client environment mapping."
+
+[[exceptions]]
+code = "TEAM001"
+client = "team"
+server = "repo-sandbox"
+reason = "Sandbox has no team identity."

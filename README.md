@@ -12,7 +12,16 @@
 
 ![Local dashboard with synthetic configurations, token costs and diagnostic findings](docs/dashboard.png)
 
-## 0.7 development preview
+## 1.0 development preview
+
+Inspect the [stable interface baseline and team settings](docs/v1.md). The sample policy adds one client and reports one team warning. It loads only when selected.
+
+```sh
+mcp-remedy --config docs/examples/team.toml check --client team --json
+mcp-remedy contract outputs
+```
+
+## 0.7 features
 
 Compare server definitions across clients, inspect diagnostic rules and see which tools consume the context budget. Try the dashboard with sample data from this checkout.
 

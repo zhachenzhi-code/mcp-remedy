@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from .arguments import build_parser
@@ -22,6 +23,7 @@ from .discovery import (
 )
 from .matrix import format_matrix, server_matrix
 from .models import ClientConfig
+from .policy import DEFAULT, load_policy
 from .rules import list_rules
 from .ui import (
     Theme,
@@ -52,6 +54,7 @@ def _resolve_targets(args: argparse.Namespace) -> list[ClientConfig]:
         workspace=workspace,
         include_missing=include_missing,
         workspace_only=bool(workspace_only),
+        extra=args.policy.clients,
     )
 
 
@@ -78,12 +81,31 @@ def _targets(args: argparse.Namespace) -> list[ClientConfig]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    # Read only an explicitly selected policy, before constructing dynamic client choices.
+    options = list(sys.argv[1:] if argv is None else argv)
+    first = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    first.add_argument("--config", action="append")
+    paths = first.parse_known_args(options)[0].config or []
+    try:
+        if len(paths) > 1:
+            raise ValueError("Pass --config only once.")
+        policy = load_policy(Path(paths[0])) if paths else DEFAULT
+    except (ValueError, OSError, RuntimeError) as exc:
+        if "--json" in options:
+            return _error(argparse.Namespace(json=True), str(exc))
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+    ids = [c.client_id for c in policy.clients]
+    parser = build_parser(ids)
+    args = parser.parse_args(options)
+    if hasattr(args, "config") and not paths:
+        parser.error("Spell --config in full.")
+    args.policy = policy
+    endpoint = partial(resolve_endpoint, extra=policy.clients) if ids else resolve_endpoint
     if args.command == "serve":
         from .mcp_server import serve
 
-        return serve()
+        return serve(policy)
     theme = Theme(use_color=False if args.no_color else None)
 
     try:
@@ -95,6 +117,13 @@ def main(argv: list[str] | None = None) -> int:
             return _error(args, "--timeout must be positive and at most 86400 seconds.")
         if getattr(args, "budget", 1) < 1 or getattr(args, "heavy_threshold", 1) < 1:
             return _error(args, "Budget and heavy threshold must be positive.")
+        if args.command == "contract":
+            _safe_print(
+                (Path(__file__).with_name("contracts") / (args.name + ".json"))
+                .read_text(encoding="utf8")
+                .rstrip()
+            )
+            return 0
         if args.command in ("ui", "dashboard"):
             from .dashboard import run_dashboard
 
@@ -102,13 +131,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "completion":
             from .completion import generate_completion
 
-            _safe_print(generate_completion(parser, args.shell))
+            _safe_print(
+                generate_completion(
+                    parser,
+                    args.shell,
+                    extra_clients=ids,
+                    extra_rules=[r.code for r in policy.rules],
+                )
+            )
             return 0
         if args.command == "rules":
             _safe_print(
-                json.dumps(list_rules(args.code), indent=2)
+                json.dumps(list_rules(args.code, policy.rules), indent=2)
                 if args.json
-                else format_rules(args.code, theme)
+                else format_rules(args.code, theme, policy.rules)
             )
             return 0
         if args.command == "matrix":
@@ -126,9 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "templates":
             return _cmd_templates(args)
         if args.command == "export":
-            return _cmd_export(args, resolve_endpoint)
+            return _cmd_export(args, endpoint)
         if args.command in ("sync", "diff", "add", "import", "self-install"):
-            return _cmd_sync(args, theme, resolve_endpoint)
+            return _cmd_sync(args, theme, endpoint)
         if args.command == "restore":
             return _cmd_restore(args, theme, _resolve_targets(args))
     except (ValueError, OSError, RuntimeError) as exc:

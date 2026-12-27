@@ -51,10 +51,16 @@ def _cmd_check(args: argparse.Namespace, theme: Theme, configs: list[ClientConfi
 
     audit_report = audit_probes(probes) if probes else None
     issues.extend(probe_issues(probes))
+    issues = args.policy.apply(configs, issues)
     report_written: Path | None = None
     if getattr(args, "report", None):
         report_written = write_report(
-            Path(args.report).expanduser(), configs, issues, probes, audit=audit_report
+            Path(args.report).expanduser(),
+            configs,
+            issues,
+            probes,
+            audit=audit_report,
+            extra=args.policy.rules,
         )
 
     err_count = sum(1 for i in issues if i.severity == "error") + sum(

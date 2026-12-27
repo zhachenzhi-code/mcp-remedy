@@ -167,6 +167,7 @@ def run_dashboard(args, load):
         timeout=args.timeout,
         jobs=args.jobs,
         budget=args.budget,
+        policy=args.policy,
     )
     with LocalServer(model, args.port) as server:
         print(f"Local dashboard (private link, Ctrl+C to stop)\n{server.link}", flush=True)

@@ -16,8 +16,8 @@ def _add_jobs(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    client_choices = sorted(CLIENT_REGISTRY.keys())
+def build_parser(extra_clients=()) -> argparse.ArgumentParser:
+    client_choices = sorted([*CLIENT_REGISTRY, *extra_clients])
     parser = argparse.ArgumentParser(
         prog="mcp-remedy",
         description=(
@@ -30,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
+    contract = sub.add_parser("contract", help="Print a frozen v1 contract as JSON.")
+    contract.add_argument("name", choices=["cli", "outputs", "bundle", "tools"])
     panel = sub.add_parser(
         "ui", aliases=["dashboard"], help="Open a read-only local dashboard."
     )
@@ -371,4 +373,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sync.add_argument("--json", action="store_true", help="Output JSON.")
 
+    for command in (parser, *dict.fromkeys(sub.choices.values())):
+        command.add_argument(
+            "--config",
+            metavar="POLICY.toml",
+            default=argparse.SUPPRESS,
+            help="Load trusted team rules and client paths for this invocation.",
+        )
     return parser
