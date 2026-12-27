@@ -95,6 +95,10 @@ def main(argv: list[str] | None = None) -> int:
             return _error(args, "--timeout must be positive and at most 86400 seconds.")
         if getattr(args, "budget", 1) < 1 or getattr(args, "heavy_threshold", 1) < 1:
             return _error(args, "Budget and heavy threshold must be positive.")
+        if args.command in ("ui", "dashboard"):
+            from .dashboard import run_dashboard
+
+            return run_dashboard(args, lambda: _targets(args))
         if args.command == "completion":
             from .completion import generate_completion
 

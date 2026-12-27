@@ -30,6 +30,37 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
+    panel = sub.add_parser(
+        "ui", aliases=["dashboard"], help="Open a read-only local dashboard."
+    )
+    panel.add_argument(
+        "--demo",
+        action="store_true",
+        help="Use synthetic data without discovering or probing any configs.",
+    )
+    panel.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Print the local link without opening a browser.",
+    )
+    panel.add_argument(
+        "--port", default=0, type=int, help="Loopback port, automatically assigned by default."
+    )
+    panel.add_argument("--file", help="Read one config file.")
+    panel.add_argument("--client", choices=client_choices)
+    panel.add_argument("--workspace", help="Include the specified workspace.")
+    panel.add_argument(
+        "--workspace-only", metavar="DIR", help="Read only the specified workspace."
+    )
+    panel.add_argument(
+        "--allow-probes",
+        action="store_true",
+        help="Allow explicit live probes of trusted configs from the dashboard.",
+    )
+    panel.add_argument("--timeout", type=float, default=8.0)
+    panel.add_argument("--budget", type=int, default=12000)
+    _add_jobs(panel)
+    panel.set_defaults(json=False)
     sub.add_parser("serve", help="Serve diagnostic MCP tools over JSON-RPC stdio.")
     rules = sub.add_parser("rules", help="List diagnostic rules or explain one code.")
     rules.add_argument("code", nargs="?", metavar="CODE")

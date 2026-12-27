@@ -5,7 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 0.6.0.dev0
+## [Unreleased] — 0.7.0.dev0
+
+### Added
+
+- Serve a local, read-only dashboard with `ui` or `dashboard`. Explore a client matrix, diagnostic rules, token shares, probe results and field-only configuration differences in English or Chinese.
+- Support a non-discovering `--demo` mode, scoped scans, and explicitly enabled and confirmed deep probes. Sessions bind to loopback with a private token and check the request host, origin and scan revision.
+- Export minimized HTML, Markdown and anonymous-location SARIF reports. Refreshing the scan clears prior live results.
+- Include screenshots of the demo in both READMEs. The UI uses no external assets or frontend build tools.
+
+## 0.6.0.dev0 (development)
 
 ### Added
 

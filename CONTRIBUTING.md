@@ -58,3 +58,9 @@ uv build
 ```
 
 The vocabulary preparation command needs network access on first use. Set `TIKTOKEN_CACHE_DIR` to a dedicated directory for repeatable CI jobs. Review any new snapshot fields for privacy. Never use live production credentials or unreviewed server definitions in tests.
+
+## Dashboard changes
+
+Use `mcp-remedy ui --demo` for screenshots. The demonstration bypasses client discovery and live servers. The HTML, CSS and JavaScript live in `src/mcp_remedy/dashboard.html`. No frontend build step is required. Keep the screen and download projections in `dashboard_data.py` free of raw config values, local paths and server-controlled logs.
+
+Run `python -m unittest discover -s tests -p "test_v07_dashboard.py"`. Check a narrow viewport, both languages, all downloads, a stale scan, and an empty workspace. For a live smoke test, use the development fake server in a temporary config. Never accept a new executable, path or endpoint from a browser request.

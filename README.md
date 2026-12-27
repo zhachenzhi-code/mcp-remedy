@@ -10,7 +10,31 @@
 
 **Diagnose, live-probe, auto-fix, audit, and sync MCP server configurations across AI coding clients — with first-class Windows diagnostics and zero external runtime dependencies on Python 3.11+.**
 
-![mcp-remedy terminal demo](docs/demo.svg)
+![Local dashboard with synthetic configurations, token costs and diagnostic findings](docs/dashboard.png)
+
+## 0.7 development preview
+
+Compare server definitions across clients, inspect diagnostic rules and see which tools consume the context budget. Try the dashboard with sample data from this checkout.
+
+```sh
+python -m pip install -e .
+mcp-remedy ui --demo
+```
+
+Press `Ctrl+C` to stop. `ui` and `dashboard` are aliases. Choose one mode for each session.
+
+| Command | Scope |
+| --- | --- |
+| `mcp-remedy ui --demo` | Simulated configurations and results. Never reads user profiles or runs configured programs. |
+| `mcp-remedy ui` | Read local profiles and show static findings. Select **All clients** in the matrix to see the 17 supported clients. |
+| `mcp-remedy ui --workspace-only .` | Inspect only this workspace. Use `--file PATH` or `--client ID` for a narrower selection. |
+| `mcp-remedy ui --file ./trusted.json --allow-probes` | Enable **Run probes** with confirmation. A deep probe may start configured programs and send credentials. Use only trusted inputs. |
+
+The standard-library HTTP server listens only on `127.0.0.1`. It uses an automatically assigned port and a private session link. `--no-browser` prints the link without opening it. Keep the entire URL private. Use the page's **Refresh** button to rescan. After a hard reload, reopen the original link. The dashboard has no configuration write endpoint.
+
+The matrix shows structural status. Live connectivity and estimated token counts appear after probing. A refresh clears live results. The compare page shows field names only. Downloads are available in HTML, Markdown and SARIF 2.1.0. Reports omit raw logs, command lines and local paths. Review server and tool names before sharing.
+
+[Terminal walkthrough](docs/demo.svg)
 
 If you use multiple AI coding tools (Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Codex CLI, Gemini CLI, Antigravity), you have probably hit silent MCP failures:
 - `npx` works in your terminal, but fails silently inside a desktop client on Windows without `cmd /c`.
@@ -23,7 +47,7 @@ Start with a static check, inspect the findings, then probe a trusted server or 
 
 ---
 
-## 0.6 development preview
+## 0.6 features
 
 Install this checkout with `python -m pip install -e .` in a virtual environment. Python 3.11+ still needs only the standard library for the default mode.
 

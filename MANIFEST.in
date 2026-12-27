@@ -4,3 +4,5 @@ recursive-include tests *.py
 recursive-include tests/fixtures *.json *.jsonc *.toml
 include docs/compatibility.md
 include docs/examples/*.json
+include src/mcp_remedy/dashboard.html
+include docs/dashboard.png docs/dashboard-zh.png

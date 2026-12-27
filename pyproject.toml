@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-remedy"
-version = "0.6.0.dev0"
+version = "0.7.0.dev0"
 description = "Diagnose, compare, live-probe, audit, fix, and sync MCP server configurations across AI coding clients (Windows-first, cross-platform)."
 readme = "README.md"
 license = "MIT"
@@ -55,6 +55,9 @@ Homepage = "https://github.com/zhachenzhi-code/mcp-remedy"
 Repository = "https://github.com/zhachenzhi-code/mcp-remedy"
 Issues = "https://github.com/zhachenzhi-code/mcp-remedy/issues"
 Changelog = "https://github.com/zhachenzhi-code/mcp-remedy/blob/main/CHANGELOG.md"
+
+[tool.setuptools.package-data]
+mcp_remedy = ["dashboard.html"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
