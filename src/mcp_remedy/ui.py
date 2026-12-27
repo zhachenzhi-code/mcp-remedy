@@ -13,6 +13,7 @@ from .models import (
     DiagnosticIssue,
     FixAction,
     HandshakeResult,
+    ServerSpec,
     SyncAction,
 )
 from .tokens import TokenAuditReport
@@ -224,6 +225,11 @@ def format_fixes(
     return "\n".join(lines)
 
 
+def _format_argv(command: str, args: list[str]) -> str:
+    parts = [command, *args]
+    return " ".join(f'"{p}"' if (" " in p or "\t" in p) else p for p in parts)
+
+
 def format_sync(
     source_desc: str,
     target_desc: str,
@@ -232,6 +238,7 @@ def format_sync(
     *,
     dry_run: bool,
     theme: Theme,
+    servers: dict[str, ServerSpec] | None = None,
 ) -> str:
     lines: list[str] = []
     title = "MCP Sync Preview (--dry-run)" if dry_run else "MCP Sync Completed"
@@ -252,6 +259,22 @@ def format_sync(
         else:
             badge = theme.dim("[SKIP]  ")
         lines.append(f"  {badge} {act.server_name} - {act.reason}")
+        spec = servers.get(act.server_name) if servers and act.action != "skip" else None
+        if spec is not None:
+            if spec.command:
+                lines.append(
+                    f"           {theme.dim('command: ' + _format_argv(spec.command, spec.args))}"
+                )
+            elif spec.url:
+                lines.append(f"           {theme.dim('url:     ' + spec.url)}")
+            if spec.env:
+                keys = ", ".join(sorted(spec.env))
+                lines.append(f"           {theme.dim('env:     ' + keys)}")
+            if spec.headers:
+                keys = ", ".join(sorted(spec.headers))
+                lines.append(f"           {theme.dim('headers: ' + keys)}")
+            if spec.cwd:
+                lines.append(f"           {theme.dim('cwd:     ' + spec.cwd)}")
 
     if backup_path:
         lines.append("")

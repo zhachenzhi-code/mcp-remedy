@@ -159,6 +159,12 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme, resolve_endpoint) -> int:
     if args.command == "self-install" and not args.json:
         _safe_print("Launch argv " + json.dumps([spec.command, *spec.args], ensure_ascii=False))
     if args.json:
+        action_rows = []
+        for a in actions:
+            row = a.to_dict()
+            if a.action != "skip" and a.server_name in source.servers:
+                row["preview"] = source.servers[a.server_name].to_dict()
+            action_rows.append(row)
         _safe_print(
             _json(
                 {
@@ -166,7 +172,7 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme, resolve_endpoint) -> int:
                     "source": str(source.path),
                     **({"launch": spec.to_dict()} if args.command == "self-install" else {}),
                     "target": str(target.path),
-                    "actions": [a.to_dict() for a in actions],
+                    "actions": action_rows,
                     "backup": str(backup_path) if backup_path else None,
                 },
                 [source, target],
@@ -184,6 +190,7 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme, resolve_endpoint) -> int:
                     backup_path,
                     dry_run=args.dry_run,
                     theme=theme,
+                    servers=source.servers,
                 ),
                 protected_values([source, target]),
             )

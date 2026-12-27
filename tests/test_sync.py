@@ -75,6 +75,55 @@ class TestSync(unittest.TestCase):
             self.assertNotIn("beta", reloaded.servers)
             self.assertIn('model = "gpt-5"', dst_path.read_text(encoding="utf-8"))
 
+    def test_add_dry_run_shows_command_and_json_preview_without_leaking_secrets(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+
+        from mcp_remedy.cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "mcp.json"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = main(
+                    [
+                        "--no-color",
+                        "add",
+                        "github",
+                        "--to",
+                        str(dst),
+                        "--env",
+                        "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_1234567890abcdefghij123456",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            text_out = buf.getvalue()
+            self.assertIn("command:", text_out)
+            self.assertIn("env:     GITHUB_PERSONAL_ACCESS_TOKEN", text_out)
+            self.assertNotIn("ghp_1234567890abcdefghij123456", text_out)
+
+            buf_json = io.StringIO()
+            with redirect_stdout(buf_json):
+                code = main(
+                    [
+                        "--no-color",
+                        "add",
+                        "filesystem",
+                        "--to",
+                        str(dst),
+                        "--arg",
+                        "C:/demo/docs",
+                        "--dry-run",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            payload = json.loads(buf_json.getvalue())
+            preview = payload["actions"][0]["preview"]
+            self.assertEqual(preview["name"], "filesystem")
+            self.assertIn("C:/demo/docs", preview["args"])
+
 
 if __name__ == "__main__":
     unittest.main()
