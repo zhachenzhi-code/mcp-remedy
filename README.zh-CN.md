@@ -23,9 +23,9 @@
 
 ---
 
-## v0.5 开发预览
+## v0.5.0 核心新功能
 
-在长期保留的虚拟环境中，从当前源码目录运行 `python -m pip install -e .`。以下示例使用开发版，Python 3.11 及以上仅用标准库。
+可直接通过 PyPI 免安装运行 `uvx mcp-remedy`（或 `uv tool install mcp-remedy` / `pip install mcp-remedy`），Python 3.11 及以上仅用标准库。
 
 ```sh
 mcp-remedy check --file ./trusted.json

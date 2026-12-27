@@ -23,9 +23,9 @@ Start with a static check, inspect the findings, then probe a trusted server or 
 
 ---
 
-## 0.5 development preview
+## What's new in v0.5.0
 
-Install this checkout into a persistent virtual environment with `python -m pip install -e .`. The examples below use the development build. Python 3.11+ needs only the standard library.
+Run directly from PyPI with `uvx mcp-remedy` (or install with `uv tool install mcp-remedy` / `pip install mcp-remedy`). Python 3.11+ needs only the standard library; Python 3.10 requires `tomli`.
 
 ```sh
 mcp-remedy check --file ./trusted.json

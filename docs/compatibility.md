@@ -1,6 +1,6 @@
 # Client compatibility · 客户端兼容性
 
-These results cover configuration handling in the 0.5 development branch. Each file is a hand-written example with fictitious values. The matrix uses the following evidence levels.
+These results cover configuration handling in `v0.5.0`. Each file is a hand-written example with fictitious values. The matrix uses the following evidence levels.
 
 - **Fixture / 样本验证** — automated tests in a temporary home directory.
 - **Client / 真机验证** — requires a recorded client version, OS and a successful connection from that client.
