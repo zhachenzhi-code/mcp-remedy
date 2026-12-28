@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "tools": [
+      {
+        "name": "find_notes",
+        "description": "Find notes by keyword. 搜索笔记。",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "query": { "type": "string" } },
+          "required": ["query"]
+        },
+        "annotations": { "readOnlyHint": true }
+      },
+      {
+        "name": "list_topics",
+        "description": "List available note topics.",
+        "inputSchema": { "type": "object", "properties": {} }
+      }
+    ]
+  }
+}

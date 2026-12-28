@@ -13,6 +13,7 @@ from .models import (
     DiagnosticIssue,
     FixAction,
     HandshakeResult,
+    ServerSpec,
     SyncAction,
 )
 from .tokens import TokenAuditReport
@@ -224,6 +225,11 @@ def format_fixes(
     return "\n".join(lines)
 
 
+def _format_argv(command: str, args: list[str]) -> str:
+    parts = [command, *args]
+    return " ".join(f'"{p}"' if (" " in p or "\t" in p) else p for p in parts)
+
+
 def format_sync(
     source_desc: str,
     target_desc: str,
@@ -232,6 +238,7 @@ def format_sync(
     *,
     dry_run: bool,
     theme: Theme,
+    servers: dict[str, ServerSpec] | None = None,
 ) -> str:
     lines: list[str] = []
     title = "MCP Sync Preview (--dry-run)" if dry_run else "MCP Sync Completed"
@@ -252,6 +259,22 @@ def format_sync(
         else:
             badge = theme.dim("[SKIP]  ")
         lines.append(f"  {badge} {act.server_name} - {act.reason}")
+        spec = servers.get(act.server_name) if servers and act.action != "skip" else None
+        if spec is not None:
+            if spec.command:
+                lines.append(
+                    f"           {theme.dim('command: ' + _format_argv(spec.command, spec.args))}"
+                )
+            elif spec.url:
+                lines.append(f"           {theme.dim('url:     ' + spec.url)}")
+            if spec.env:
+                keys = ", ".join(sorted(spec.env))
+                lines.append(f"           {theme.dim('env:     ' + keys)}")
+            if spec.headers:
+                keys = ", ".join(sorted(spec.headers))
+                lines.append(f"           {theme.dim('headers: ' + keys)}")
+            if spec.cwd:
+                lines.append(f"           {theme.dim('cwd:     ' + spec.cwd)}")
 
     if backup_path:
         lines.append("")
@@ -269,6 +292,9 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
     lines.append(theme.bold("MCP Context Token Audit"))
     lines.append("")
 
+    if report.counter.warning:
+        lines.append(theme.yellow(report.counter.warning))
+    lines.append(f"  Counting: {report.counter.mode} ({report.counter.name})")
     if report.total_servers == 0:
         lines.append(theme.dim("No reachable MCP servers returned tool schemas."))
         return "\n".join(lines)
@@ -280,10 +306,14 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
     )
     lines.append(
         f"  Grade: {grade_colored}  |  Total: {theme.bold(f'{report.total_tokens:,}')} / "
-        f"{report.budget:,} est. tokens  |  {report.total_tools} tool(s) across {report.total_servers} server(s)"
+        f"{report.budget:,} tokens  |  {report.total_tools} tool(s) across {report.total_servers} server(s)"
     )
     lines.append("")
 
+    lines.append(
+        f"  Context: {report.total_tokens * 100 / report.context_window:.4f}% of {report.context_window:,} tokens"
+    )
+    prefix = "~" if report.counter.mode == "estimated" else ""
     for srv in report.servers:
         bar = _ascii_bar(srv.share_pct, width=18)
         lines.append(
@@ -291,16 +321,31 @@ def format_audit(report: TokenAuditReport, theme: Theme) -> str:
             f"{srv.estimated_tokens:>6,} tok ({srv.share_pct:>4.1f}%)  [{srv.tool_count} tools, {srv.client_id}/{srv.scope}]"
         )
         for tool in srv.heaviest_tools[:2]:
-            lines.append(f"    {theme.dim(f'- {tool.name}: ~{tool.estimated_tokens:,} tok')}")
+            lines.append(
+                f"    {theme.dim(f'- {tool.name}: {prefix}{tool.estimated_tokens:,} tok')}"
+            )
 
     if report.heavy_tools:
         lines.append("")
         lines.append(theme.yellow(f"Heavy Tools ({len(report.heavy_tools)}):"))
         for owner, tool in report.heavy_tools[:8]:
             lines.append(
-                f"  {theme.yellow('[BLOAT]')} {owner} -> {tool.name} (~{tool.estimated_tokens:,} tok)"
+                f"  {theme.yellow('[BLOAT]')} {owner} -> {tool.name} ({prefix}{tool.estimated_tokens:,} tok)"
             )
 
+    if report.recommendations:
+        lines.extend(["", theme.bold("Optimization suggestions")])
+        for row in report.recommendations[:10]:
+            if row["kind"] == "review_server":
+                lines.append(
+                    f"  If unused, disable {row['server']} to save {row['tokens']:,} tokens ({row['share_pct']}% of tools, {row['context_pct']}% of context)."
+                )
+            else:
+                lines.append(
+                    f"  Shorten {row['server']} / {row['tool']} description from {row['description_tokens']:,} to 300 tokens."
+                )
+        if len(report.recommendations) > 10:
+            lines.append("  See --json for the remaining suggestions.")
     if report.duplicate_tools:
         lines.append("")
         lines.append(theme.yellow(f"Duplicate Tool Names ({len(report.duplicate_tools)}):"))

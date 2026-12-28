@@ -3,3 +3,4 @@ include docs/demo.svg
 recursive-include tests *.py
 recursive-include tests/fixtures *.json *.jsonc *.toml
 include docs/compatibility.md
+include docs/examples/*.json

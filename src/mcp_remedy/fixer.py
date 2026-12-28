@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 from . import rules
 from .diagnostics import (
     _is_cmd_wrapped,
+    _looks_like_plaintext_secret,
     _resolve_command,
     can_wrap_batch,
     find_real_python,
@@ -18,13 +20,18 @@ from .diagnostics import (
     is_windowsapps_stub,
     valid_http_url,
 )
+from .field_fixes import clean_fields, env_reference, forward_codex, unquoted_executable
 from .models import ClientConfig, FixAction, ServerSpec
 from .parsers import load_client_config, save_servers_to_config
+from .pins import Pins, apply_pin
+from .redaction import MASK
 
 
 def plan_fixes(
     cfg: ClientConfig,
     *,
+    extract_secrets: bool = False,
+    pins: Pins | None = None,
     platform: str | None = None,
     home: Path | None = None,
     which_fn: Callable[[str], str | None] = shutil.which,
@@ -40,9 +47,69 @@ def plan_fixes(
 
     for name, orig in cfg.servers.items():
         spec = copy.deepcopy(orig)
+        edits = clean_fields(spec, opencode=cfg.config_format == "json_opencode")
         if spec.invalid_fields():
-            updated_servers[name] = spec
+            updated_servers[name] = orig
             continue
+        for key, previous, new in edits:
+            description = (
+                f"Remove empty optional field {key}"
+                if new is None
+                else f"Convert {key} to boolean"
+            )
+            actions.append(
+                FixAction(
+                    "MCP008", cfg.client_id, str(cfg.path), name, description, previous, new
+                )
+            )
+
+        if extract_secrets and spec.transport == "stdio":
+            for key, value in list(spec.env.items()):
+                if not _looks_like_plaintext_secret(key, value):
+                    continue
+                ref = env_reference(cfg, key)
+                if cfg.config_format == "toml_codex":
+                    forward_codex(spec, key)
+                    ref = "env_vars: " + key
+                else:
+                    spec.env[key] = ref
+                actions.append(
+                    FixAction(
+                        "SEC001",
+                        cfg.client_id,
+                        str(cfg.path),
+                        name,
+                        f"Provide {key} in the client environment",
+                        MASK,
+                        ref,
+                    )
+                )
+
+        if pins and spec.transport == "stdio" and (pin := apply_pin(spec, pins)):
+            actions.append(
+                FixAction(
+                    "SEC003",
+                    cfg.client_id,
+                    str(cfg.path),
+                    name,
+                    "Pin a package using the local version map",
+                    *pin,
+                )
+            )
+
+        if is_win and spec.command and (unquoted := unquoted_executable(spec.command)):
+            actions.append(
+                FixAction(
+                    "MCP005",
+                    cfg.client_id,
+                    str(cfg.path),
+                    name,
+                    "Remove literal quotes around an existing Windows executable",
+                    spec.command,
+                    unquoted,
+                )
+            )
+            spec.command = unquoted
 
         # 1. Trim whitespace around command
         if spec.command is not None and spec.command != spec.command.strip():
@@ -136,12 +203,28 @@ def apply_fixes(
     *,
     dry_run: bool = False,
     backup: bool = True,
+    extract_secrets: bool = False,
+    pins: Pins | None = None,
     platform: str | None = None,
     home: Path | None = None,
     which_fn: Callable[[str], str | None] = shutil.which,
 ) -> tuple[list[FixAction], Path | None]:
     """Plan and optionally apply safe fixes to a ClientConfig."""
-    updated, actions = plan_fixes(cfg, platform=platform, home=home, which_fn=which_fn)
+    updated, actions = plan_fixes(
+        cfg,
+        platform=platform,
+        home=home,
+        which_fn=which_fn,
+        extract_secrets=extract_secrets,
+        pins=pins,
+    )
+    if extract_secrets and not dry_run and not backup:
+        for name, spec in updated.items():
+            for key, value in cfg.servers[name].env.items():
+                if value != spec.env.get(key) and os.environ.get(key) != value:
+                    raise ValueError(
+                        "Keep backups enabled or set matching environment variables before extracting without a backup."
+                    )
     if not actions:
         return actions, None
 

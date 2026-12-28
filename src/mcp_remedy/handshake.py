@@ -16,6 +16,7 @@ from http.client import HTTPException
 from pathlib import PureWindowsPath
 from typing import Any, BinaryIO
 
+from .counting import ESTIMATOR, Counter
 from .diagnostics import can_wrap_batch, is_batch_runner
 from .http_transport import HTTPTransport
 from .jsonc import strict_loads
@@ -70,7 +71,15 @@ class StdioTransport:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**os.environ, **spec.env},
+            # Same-key self references inherit the caller's value after extraction.
+            env={
+                **os.environ,
+                **{
+                    k: v
+                    for k, v in spec.env.items()
+                    if v not in ("${" + k + "}", "${env:" + k + "}", "{env:" + k + "}")
+                },
+            },
             cwd=os.path.expandvars(os.path.expanduser(spec.cwd)) if spec.cwd else None,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             start_new_session=os.name == "posix",
@@ -182,7 +191,12 @@ class StdioTransport:
 
 
 def probe_server(
-    client_id: str, spec: ServerSpec, *, timeout: float = 8.0, deep: bool = False
+    client_id: str,
+    spec: ServerSpec,
+    *,
+    timeout: float = 8.0,
+    deep: bool = False,
+    counter: Counter = ESTIMATOR,
 ) -> HandshakeResult:
     start = time.monotonic()
     result = HandshakeResult(spec.name, client_id, spec.transport, False, 0)
@@ -198,7 +212,7 @@ def probe_server(
             session.deep = deep
         else:
             raise ValueError("Unsupported or unknown transport.")
-        handshake(session, result, deep=deep)
+        handshake(session, result, deep=deep, counter=counter)
         result.ok = True
     except (
         ValueError,
@@ -232,6 +246,7 @@ def probe_configs(
     timeout: float,
     jobs: int,
     deep: bool = False,
+    counter: Counter = ESTIMATOR,
 ) -> list[HandshakeResult]:
     """Start at most jobs probes at once and report them in discovery order."""
     tasks = [
@@ -245,6 +260,8 @@ def probe_configs(
     def run(pair: tuple[ClientConfig, ServerSpec]) -> HandshakeResult:
         cfg, spec = pair
         options = {"deep": True} if deep else {}
+        if counter.mode == "exact":
+            options["counter"] = counter
         result = probe_server(cfg.client_id, spec, timeout=timeout, **options)
         result.config_path = str(cfg.path)
         result.scope = cfg.scope

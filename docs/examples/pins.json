@@ -1,0 +1,4 @@
+{
+  "npx": { "@example/notes-server": "1.2.3" },
+  "uvx": { "example-notes": "2.0.1" }
+}

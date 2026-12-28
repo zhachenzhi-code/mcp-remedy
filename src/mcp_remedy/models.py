@@ -32,12 +32,15 @@ class ToolSchema:
     input_schema: dict[str, Any] = field(default_factory=dict)
     estimated_tokens: int = 0
     findings: tuple[str, ...] = ()
+    description_tokens: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
             "estimated_tokens": self.estimated_tokens,
+            "tokens": self.estimated_tokens,
+            "description_tokens": self.description_tokens,
         }
 
 

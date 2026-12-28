@@ -167,6 +167,9 @@ def _missing_env(spec: ServerSpec) -> list[str]:
                 "cwd",
             ):
                 names.add(name)
+    forwarded = spec.raw.get("env_vars")
+    if isinstance(forwarded, list):
+        names.update(v for v in forwarded if isinstance(v, str))
     refs = spec.raw.get("env_http_headers")
     if isinstance(refs, dict):
         names.update(v for v in refs.values() if isinstance(v, str))
@@ -181,9 +184,12 @@ def _missing_env(spec: ServerSpec) -> list[str]:
 def inspect_launch(cfg: ClientConfig, spec: ServerSpec) -> list[DiagnosticIssue]:
     findings = []
 
-    def add(rule: rules.Rule, message: str, *, info: bool = False) -> None:
+    def add(
+        rule: rules.Rule, message: str, *, info: bool = False, fixable: bool | None = None
+    ) -> None:
         issue = rule.issue(
             message=message,
+            fixable=fixable,
             client_id=cfg.client_id,
             path=str(cfg.path),
             server_name=spec.name,
@@ -196,7 +202,11 @@ def inspect_launch(cfg: ClientConfig, spec: ServerSpec) -> list[DiagnosticIssue]
     if spec.transport == "stdio":
         cmd, args, risky = _launch(spec)
         if _unpinned(cmd, args):
-            add(rules.SEC003, f"{cmd} package has no exact version pin.")
+            add(
+                rules.SEC003,
+                f"{cmd} package has no exact version pin.",
+                fixable=not risky and not spec.invalid_fields(),
+            )
         if any("filesystem" in arg.lower() for arg in [spec.name, cmd, *args]) and any(
             arg and _broad(arg) for arg in args
         ):

@@ -2,32 +2,30 @@
 
 from __future__ import annotations
 
-import json
-import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from .counting import ESTIMATOR, Counter, estimate_text_tokens
 from .models import HandshakeResult, ToolSchema
+from .tool_checks import lint_tool
 
-
-def estimate_text_tokens(text: str) -> int:
-    """Zero-dependency token estimator calibrated for JSON schemas + mixed CJK/ASCII."""
-    if not text:
-        return 0
-    cjk_chars = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
-    other_chars = len(text) - cjk_chars
-    # CJK averages ~1.5 chars/token; compact JSON/ASCII averages ~3.8 chars/token
-    return max(1, math.ceil(cjk_chars / 1.5 + other_chars / 3.8))
+__all__ = [
+    "DuplicateToolWarning",
+    "ServerTokenUsage",
+    "TokenAuditReport",
+    "audit_probes",
+    "compute_grade",
+    "estimate_text_tokens",
+    "estimate_tool_tokens",
+    "parse_tool_schemas",
+]
 
 
 def estimate_tool_tokens(raw_tool: dict[str, Any]) -> int:
-    """Estimate the prompt token cost of a single MCP tool definition."""
-    serialized = json.dumps(raw_tool, ensure_ascii=False, separators=(",", ":"))
-    # Add small constant framing overhead for tool wrapper in LLM system prompt
-    return estimate_text_tokens(serialized) + 12
+    return ESTIMATOR.tool(raw_tool)
 
 
-def parse_tool_schemas(raw_tools: list[Any]) -> list[ToolSchema]:
+def parse_tool_schemas(raw_tools: list[Any], counter: Counter = ESTIMATOR) -> list[ToolSchema]:
     """Convert raw `tools/list` entries into ToolSchema objects with token counts."""
     parsed: list[ToolSchema] = []
     for item in raw_tools:
@@ -37,13 +35,15 @@ def parse_tool_schemas(raw_tools: list[Any]) -> list[ToolSchema]:
         desc = str(item.get("description") or "")
         schema = item.get("inputSchema")
         input_schema = schema if isinstance(schema, dict) else {}
-        tokens = estimate_tool_tokens(item)
+        findings = lint_tool(item)
         parsed.append(
             ToolSchema(
                 name=name,
-                description=desc,
+                description="[Withheld: SEC008]" if "SEC008" in findings else desc,
                 input_schema=input_schema,
-                estimated_tokens=tokens,
+                estimated_tokens=counter.tool(item),
+                description_tokens=counter.text(desc),
+                findings=findings,
             )
         )
     return parsed
@@ -65,6 +65,7 @@ class ServerTokenUsage:
             "server_name": self.server_name,
             "tool_count": self.tool_count,
             "estimated_tokens": self.estimated_tokens,
+            "tokens": self.estimated_tokens,
             "share_pct": round(self.share_pct, 1),
             "scope": self.scope,
             "heaviest_tools": [t.to_dict() for t in self.heaviest_tools],
@@ -87,12 +88,21 @@ class TokenAuditReport:
     total_tokens: int
     budget: int
     grade: str
+    counter: Counter = field(default_factory=Counter)
+    context_window: int = 128000
+    recommendations: list[dict[str, Any]] = field(default_factory=list)
     servers: list[ServerTokenUsage] = field(default_factory=list)
     heavy_tools: list[tuple[str, ToolSchema]] = field(default_factory=list)
     duplicate_tools: list[DuplicateToolWarning] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "count_mode": self.counter.mode,
+            "tokenizer": self.counter.name,
+            "tokenizer_warning": self.counter.warning,
+            "context_window": self.context_window,
+            "context_pct": round(self.total_tokens * 100 / self.context_window, 4),
+            "recommendations": self.recommendations,
             "total_servers": self.total_servers,
             "total_tools": self.total_tools,
             "total_tokens": self.total_tokens,
@@ -124,6 +134,8 @@ def audit_probes(
     *,
     budget: int = 12000,
     heavy_tool_threshold: int = 400,
+    counter: Counter = ESTIMATOR,
+    context_window: int = 128000,
 ) -> TokenAuditReport:
     """Analyze token footprint, heavy schemas, and tool name collisions across probes."""
     ok_probes = [p for p in probes if p.ok]
@@ -163,7 +175,34 @@ def audit_probes(
         if len(owners) > 1
     ]
 
+    recommendations = []
+    if server_usages and total_tokens:
+        top = server_usages[0]
+        recommendations.append(
+            {
+                "kind": "review_server",
+                "server": f"{top.client_id}/{top.scope}:{top.server_name}",
+                "tokens": top.estimated_tokens,
+                "share_pct": round(top.share_pct, 2),
+                "context_pct": round(top.estimated_tokens * 100 / context_window, 4),
+            }
+        )
+    for probe in ok_probes:
+        for tool in probe.tools:
+            if tool.description_tokens > 300:
+                recommendations.append(
+                    {
+                        "kind": "shorten_description",
+                        "server": f"{probe.client_id}/{probe.scope}:{probe.server_name}",
+                        "tool": tool.name,
+                        "description_tokens": tool.description_tokens,
+                        "target_tokens": 300,
+                    }
+                )
     return TokenAuditReport(
+        counter=counter,
+        context_window=context_window,
+        recommendations=recommendations,
         total_servers=len(ok_probes),
         total_tools=total_tools,
         total_tokens=total_tokens,

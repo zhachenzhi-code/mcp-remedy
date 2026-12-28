@@ -25,6 +25,48 @@
 
 ---
 
+## v0.6.0 核心新功能
+
+可直接通过 PyPI 免安装运行 `uvx mcp-remedy`（或 `uv tool install mcp-remedy` / `pip install mcp-remedy`），Python 3.11 及以上默认模式仍只用标准库。
+
+### 不启动服务也能审计工具成本
+
+```sh
+mcp-remedy audit --schema-file docs/examples/tools.json --context-window 200K --strict --budget 12000
+mcp-remedy audit --schema-file docs/examples/tools.json --snapshot before.json
+mcp-remedy audit --schema-file docs/examples/tools.json --baseline before.json --max-growth 200 --json
+```
+
+`--schema-file` 接受工具数组、包含 `tools` 的对象或完整的 JSON-RPC `result.tools` 响应。请先合并所有分页。多个文件可重复传入，文件名去掉扩展名后用作服务名，基线对比时请保持名称一致。离线审计跳过客户端发现，报告中省略描述和 Schema 正文。
+
+- `--context-window` 接受正整数，或 `128K`（默认 128,000）、`200K`、`1M`。报告列出占用最高的服务、停用它可节省的 Token 数量和窗口占比，并指出超过 300 Token 的工具描述。
+- 多次传入 `--baseline` 可对照多份历史快照。任一增长量超过 `--max-growth` 时退出码为 1。`--strict` 还会拦截预算超限和工具重名。参数错误、分页未合并或分词方式不一致时退出码为 2。
+- JSON 字段 `comparisons` 返回所有对比结果。只有一份基线时也保留 `comparison`。旧版快照按估算处理，精确快照必须使用相同编码才能比较。
+
+### 可选精确分词
+
+首次联网时执行前两条命令，安装扩展并准备 [tiktoken 词表缓存](https://github.com/openai/tiktoken/blob/main/tiktoken/load.py)。若指定 `TIKTOKEN_CACHE_DIR`，离线执行时请使用同一目录。
+
+```sh
+python -m pip install "mcp-remedy[tiktoken]"
+python -c "import tiktoken as t; t.get_encoding('o200k_base'); t.get_encoding('cl100k_base')"
+mcp-remedy audit --schema-file docs/examples/tools.json --tokenizer o200k_base --require-exact
+```
+
+默认估算给每个工具预留 12 Token 包装开销。`exact` 按指定编码对每个工具的紧凑 JSON 单独计数，包含 annotations。客户端封装及模型的实际计费可能不同。缺少可选库或本地词表时会明确提示并回退到 `estimated`。加入 `--require-exact` 可禁止回退。MCP 工具 `audit_tokens` 也支持 `tokenizer`、`require_exact` 和整数 `context_window`。
+
+### 先预览修复
+
+```sh
+mcp-remedy fix --file ./trusted.json --dry-run
+mcp-remedy fix --file ./trusted.json --pin-versions docs/examples/pins.json --dry-run
+mcp-remedy fix --file ./trusted.json --extract-secrets --dry-run --json
+```
+
+默认 `fix` 修正可明确判断的布尔字符串、清理空的可选字段，还可去掉 Windows 已存在的绝对路径 .exe 两端多余的引号。应用前请检查启用状态。`--pin-versions` 读取[本地版本表示例](docs/examples/pins.json)中的格式，只给匹配的无版本或 `@latest` 包锁定版本，不覆盖显式范围，也不联网查询仓库。
+
+`--extract-secrets` 只在显式启用后替换 stdio 的明文环境凭据。请先在客户端环境中设置所列变量并确认占位符语法，尤其是通用 JSON 文件。Codex 使用 [`env_vars` 转发](https://developers.openai.com/codex/mcp/)。工具不会输出明文或创建 `.env` 文件。**备份仍包含原值，请妥善保管**。同时使用 `--no-backup` 时，仅在当前环境变量与原值一致时写入。检查预览后再移除 `--dry-run`。
+
 ## v0.5.0 核心新功能
 
 可直接通过 PyPI 免安装运行 `uvx mcp-remedy`（或 `uv tool install mcp-remedy` / `pip install mcp-remedy`），Python 3.11 及以上仅用标准库。
@@ -170,7 +212,7 @@ mcp-remedy audit --file ./trusted.json --baseline before.json --max-growth 200 -
 - `check --probe` 和 `audit` 都可能启动程序、继承当前环境变量，并携带配置中的凭据联系远端。请先用 `scan`、静态 `check` 或 `diff` 检查配置。避免在未审核的外部贡献上运行实时探测。
 - `-j` 接受 1 到 32，默认串行。结果保留发现顺序。对声明有工具的服务，会逐页获取工具。单条响应上限 4 MiB，每个服务最多 100 页、10,000 个工具。
 - HTTP 探测支持静态请求头和 Codex 环境变量引用。不会弹出 OAuth 登录、跟随重定向或模拟所有客户端的变量展开规则。报告和 JSON 会遮盖常见凭据，外发前仍需人工检查。
-- `--snapshot` 要求使用新的 JSON 文件名。只有审计完整时才写入客户端、范围、服务名、工具名和估算值。快照省略路径、参数和工具描述。前后两次请使用相同筛选条件。总数累加选中配置的工具，含重复项。`--max-growth 200` 允许最多增加 200 个估算 Token。估算值与具体模型的分词结果可能不同。
+- `--snapshot` 要求使用新的 JSON 文件名。只有审计完整时才写入客户端、范围、服务名、工具名、分词方式和 Token 数量。快照省略路径、参数和工具描述。前后两次请使用相同筛选条件。总数累加选中配置的工具，含重复项。`--max-growth 200` 允许最多增加 200 个 Token。估算值与具体模型的分词结果可能不同。
 - 配置与协议参考 [MCP 传输规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[OpenCode](https://opencode.ai/docs/mcp-servers/) 和 [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)。
 
 ### 退出码

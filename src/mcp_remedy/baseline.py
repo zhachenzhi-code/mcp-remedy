@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .jsonc import strict_loads
 from .models import HandshakeResult
 from .redaction import scrub
 from .storage import replace_file
@@ -42,9 +43,10 @@ def capture(probes: list[HandshakeResult], secrets: tuple[str, ...]) -> Snapshot
     return snapshot
 
 
-def save_snapshot(path: Path, snapshot: Snapshot) -> None:
+def save_snapshot(path: Path, snapshot: Snapshot, *, tokenizer: str = "estimated") -> None:
     data = {
         "format": FORMAT,
+        "tokenizer": tokenizer,
         "tools": [{**asdict(key), "tokens": snapshot[key]} for key in sorted(snapshot)],
     }
     payload = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
@@ -52,14 +54,21 @@ def save_snapshot(path: Path, snapshot: Snapshot) -> None:
     replace_file(path, payload.encode("utf8"), previous=None, backup=False)
 
 
-def load_snapshot(path: Path) -> Snapshot:
-    raw = json.loads(path.read_bytes().decode("utf-8-sig"))
+def load_snapshot(path: Path, *, tokenizer: str = "estimated") -> Snapshot:
+    try:
+        raw = strict_loads(path.read_bytes().decode("utf-8-sig"))
+    except (ValueError, RecursionError, OverflowError):
+        raise ValueError("Invalid token snapshot JSON.") from None
     if (
         not isinstance(raw, dict)
         or raw.get("format") != FORMAT
         or not isinstance(raw.get("tools"), list)
     ):
         raise ValueError("Expected a baseline written by audit --snapshot.")
+    if raw.get("tokenizer", "estimated") != tokenizer:
+        raise ValueError(
+            f"Baseline tokenizer mismatch. Select the same counter for {path.name} and this audit."
+        )
     snapshot: Snapshot = {}
     for item in raw["tools"]:
         if (
