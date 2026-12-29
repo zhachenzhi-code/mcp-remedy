@@ -13,7 +13,7 @@ from . import __version__
 from .jsonc import strip_jsonc
 from .models import ClientConfig, DiagnosticIssue, HandshakeResult
 from .redaction import protected_values, redact_secrets, scrub
-from .rules import PROBE001, RULES
+from .rules import PROBE001, RULES, Rule
 from .storage import replace_file, validate_file_path
 from .tokens import TokenAuditReport
 
@@ -311,20 +311,25 @@ def render_sarif_report(
     configs: list[ClientConfig],
     issues: list[DiagnosticIssue],
     probes: list[HandshakeResult],
+    *,
+    anonymous: bool = False,
+    extra: tuple[Rule, ...] = (),
 ) -> str:
     """Render GitHub-compatible findings anchored to server definitions where possible."""
     secrets = protected_values(configs)
     root = Path.cwd().resolve()
-    lines = {str(cfg.path): _server_lines(cfg) for cfg in configs}
+    lines = {} if anonymous else {str(cfg.path): _server_lines(cfg) for cfg in configs}
+    aliases = {str(c.path): f"config-{i}.json" for i, c in enumerate(configs, 1)}
     bases = {}
     rules = []
     indices = {}
+    catalog = {**RULES, **{r.code: r for r in extra}}
     results = []
 
     def finding(code: str, level: str, message: str, path: str, server: str | None) -> None:
         if code not in indices:
             indices[code] = len(rules)
-            rule = RULES.get(code)
+            rule = catalog.get(code)
             default = rule.default_severity if rule else level
             descriptor = {
                 "id": code,
@@ -340,8 +345,10 @@ def render_sarif_report(
         label = scrub(f"{server}: {message}" if server else message, secrets)
         # SARIF reserves braces for message arguments, even in untrusted server names.
         label = label.replace("{", "{{").replace("}", "}}")
-        resolved = Path(path).resolve()
-        if resolved.is_relative_to(root):
+        resolved = root if anonymous else Path(path).resolve()
+        if anonymous:
+            artifact = {"uri": aliases.get(path, "config.json")}
+        elif resolved.is_relative_to(root):
             base_uri = Path(scrub(str(root), secrets)).as_uri()
             bases["%SRCROOT%"] = {"uri": base_uri if base_uri.endswith("/") else base_uri + "/"}
             artifact = {
@@ -412,12 +419,14 @@ def write_report(
     issues: list[DiagnosticIssue],
     probes: list[HandshakeResult],
     audit: TokenAuditReport | None = None,
+    *,
+    extra: tuple[Rule, ...] = (),
 ) -> Path:
     """Infer the report format from the file extension and publish atomically."""
     validate_report_path(out_path, configs)
     previous = out_path.read_bytes() if out_path.exists() else None
     if out_path.suffix.lower() == ".sarif":
-        content = render_sarif_report(configs, issues, probes)
+        content = render_sarif_report(configs, issues, probes, extra=extra)
     elif out_path.suffix.lower() in (".html", ".htm"):
         content = render_html_report(configs, issues, probes, audit)
     else:

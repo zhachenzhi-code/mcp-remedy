@@ -13,18 +13,21 @@ def _flags(parser: argparse.ArgumentParser) -> list[str]:
     return [flag for action in parser._actions for flag in action.option_strings]
 
 
-def generate_completion(parser: argparse.ArgumentParser, shell: str) -> str:
+def generate_completion(
+    parser: argparse.ArgumentParser, shell: str, *, extra_clients=(), extra_rules=()
+) -> str:
     commands = next(
         a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction)
     )
     options = {key: _flags(command) for key, command in commands.items()}
     options["rules"].extend(RULES)
+    options["rules"].extend(extra_rules)
     options["add"].extend(sorted(TEMPLATES))
     options["completion"].extend(
         next(a.choices for a in commands["completion"]._actions if a.dest == "shell")
     )
     root = " ".join([*commands, *_flags(parser)])
-    clients = " ".join(sorted(CLIENT_REGISTRY))
+    clients = " ".join(sorted([*CLIENT_REGISTRY, *extra_clients]))
     if shell == "powershell":
         cases = "\n".join(
             f"            '{key}' {{ '{' '.join(values)}' }}" for key, values in options.items()

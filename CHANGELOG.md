@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-29
+
+### Added
+
+- **Versioned v1 Contracts & Team Policy**: Establish stable CLI, MCP tool, JSON response, and portable Bundle v1 contracts (`mcp-remedy contract cli|outputs|bundle|tools`), offline drift checks, and schema conformance tests.
+- **Explicit Per-Session Team Policies (`--config POLICY.toml`)**: Define private client paths, declarative team rules, and per-server diagnostic exceptions reused across CLI, SARIF 2.1.0, local dashboard, and MCP `serve` sessions.
+- **Local Read-Only Visual Dashboard (`mcp-remedy ui` / `dashboard`)**: Serve a loopback-only (`127.0.0.1`) bilingual (EN / 中文) web dashboard with a private session token, zero external frontend assets or build tools, cross-client server matrix, rule explorer, token usage charts, field-only client diff, `--demo` mode, explicitly confirmed `--allow-probes`, and redacted HTML/Markdown/SARIF exports.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

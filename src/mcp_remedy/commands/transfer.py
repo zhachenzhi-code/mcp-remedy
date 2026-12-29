@@ -69,10 +69,15 @@ def _cmd_export(args: argparse.Namespace, resolve_endpoint) -> int:
 
 def _cmd_sync(args: argparse.Namespace, theme: Theme, resolve_endpoint) -> int:
     if args.command == "self-install":
-        if args.target not in CLIENT_REGISTRY and Path(args.target).suffix.lower() not in (
-            ".json",
-            ".jsonc",
-            ".toml",
+        if (
+            args.target not in CLIENT_REGISTRY
+            and args.target not in {c.client_id for c in args.policy.clients}
+            and Path(args.target).suffix.lower()
+            not in (
+                ".json",
+                ".jsonc",
+                ".toml",
+            )
         ):
             raise ValueError(
                 "Choose a supported client ID or a .json, .jsonc or .toml config path."

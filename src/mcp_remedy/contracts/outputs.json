@@ -1,0 +1,1426 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MCP Remedy v1 JSON responses",
+  "$defs": {
+    "server": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "transport",
+        "command",
+        "args",
+        "env_keys",
+        "url",
+        "header_keys",
+        "cwd",
+        "disabled"
+      ],
+      "additionalProperties": true
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "type": "string"
+        },
+        "client_name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "config_format": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "server_count": {
+          "type": "integer"
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/server"
+          }
+        },
+        "parse_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "client_id",
+        "client_name",
+        "path",
+        "config_format",
+        "scope",
+        "exists",
+        "server_count",
+        "servers",
+        "parse_error"
+      ],
+      "additionalProperties": true
+    },
+    "scan": {
+      "type": "object",
+      "properties": {
+        "configs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/config"
+          }
+        }
+      },
+      "required": [
+        "configs"
+      ],
+      "additionalProperties": true
+    },
+    "issue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "server_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "client_id",
+        "path",
+        "server_name",
+        "suggestion",
+        "fixable"
+      ],
+      "additionalProperties": true
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "estimated_tokens": {
+          "type": "integer"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "description_tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "estimated_tokens",
+        "tokens",
+        "description_tokens"
+      ],
+      "additionalProperties": true
+    },
+    "probe": {
+      "type": "object",
+      "properties": {
+        "server_name": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "latency_ms": {
+          "type": "number"
+        },
+        "protocol_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server_name_reported": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool"
+          }
+        },
+        "estimated_tokens": {
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pages": {
+          "type": "integer"
+        },
+        "resource_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ping_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timings_ms": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "scope": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server_name",
+        "client_id",
+        "transport",
+        "ok",
+        "latency_ms",
+        "protocol_version",
+        "server_name_reported",
+        "server_version",
+        "tool_count",
+        "tool_names",
+        "tools",
+        "estimated_tokens",
+        "error",
+        "stderr",
+        "config_path",
+        "pages",
+        "resource_count",
+        "prompt_count",
+        "ping_ms",
+        "timings_ms",
+        "scope"
+      ],
+      "additionalProperties": true
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "tool_count": {
+          "type": "integer"
+        },
+        "estimated_tokens": {
+          "type": "integer"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "share_pct": {
+          "type": "number"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "heaviest_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool"
+          }
+        }
+      },
+      "required": [
+        "client_id",
+        "server_name",
+        "tool_count",
+        "estimated_tokens",
+        "tokens",
+        "share_pct",
+        "scope",
+        "heaviest_tools"
+      ],
+      "additionalProperties": true
+    },
+    "duplicate": {
+      "type": "object",
+      "properties": {
+        "tool_name": {
+          "type": "string"
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "tool_name",
+        "servers"
+      ],
+      "additionalProperties": true
+    },
+    "report": {
+      "type": "object",
+      "properties": {
+        "count_mode": {
+          "enum": [
+            "estimated",
+            "exact"
+          ]
+        },
+        "tokenizer": {
+          "type": "string"
+        },
+        "tokenizer_warning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context_window": {
+          "type": "integer"
+        },
+        "context_pct": {
+          "type": "number"
+        },
+        "recommendations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "total_servers": {
+          "type": "integer"
+        },
+        "total_tools": {
+          "type": "integer"
+        },
+        "total_tokens": {
+          "type": "integer"
+        },
+        "budget": {
+          "type": "integer"
+        },
+        "grade": {
+          "type": "string"
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/usage"
+          }
+        },
+        "heavy_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool"
+          }
+        },
+        "duplicate_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/duplicate"
+          }
+        }
+      },
+      "required": [
+        "count_mode",
+        "tokenizer",
+        "tokenizer_warning",
+        "context_window",
+        "context_pct",
+        "recommendations",
+        "total_servers",
+        "total_tools",
+        "total_tokens",
+        "budget",
+        "grade",
+        "servers",
+        "heavy_tools",
+        "duplicate_tools"
+      ],
+      "additionalProperties": true
+    },
+    "check": {
+      "type": "object",
+      "properties": {
+        "configs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/config"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        },
+        "audit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/report"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "errors": {
+              "type": "integer"
+            },
+            "warnings": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "errors",
+            "warnings"
+          ],
+          "additionalProperties": true
+        },
+        "report_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "configs",
+        "issues",
+        "probes",
+        "audit",
+        "summary",
+        "report_path"
+      ],
+      "additionalProperties": true
+    },
+    "mcpCheck": {
+      "type": "object",
+      "properties": {
+        "configs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/config"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        },
+        "audit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/report"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "errors": {
+              "type": "integer"
+            },
+            "warnings": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "errors",
+            "warnings"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "configs",
+        "issues",
+        "probes",
+        "audit",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "change": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "before": {
+          "type": "integer"
+        },
+        "after": {
+          "type": "integer"
+        },
+        "delta": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client",
+        "scope",
+        "server",
+        "tool",
+        "status",
+        "before",
+        "after",
+        "delta"
+      ],
+      "additionalProperties": true
+    },
+    "comparison": {
+      "type": "object",
+      "properties": {
+        "baseline": {
+          "type": "string"
+        },
+        "before": {
+          "type": "integer"
+        },
+        "after": {
+          "type": "integer"
+        },
+        "delta": {
+          "type": "integer"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        },
+        "growth_exceeded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "baseline",
+        "before",
+        "after",
+        "delta",
+        "changes",
+        "growth_exceeded"
+      ],
+      "additionalProperties": true
+    },
+    "mcpAudit": {
+      "type": "object",
+      "properties": {
+        "audit": {
+          "$ref": "#/$defs/report"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "parse_errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failed_probes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        }
+      },
+      "required": [
+        "audit",
+        "complete",
+        "parse_errors",
+        "failed_probes"
+      ],
+      "additionalProperties": true
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "audit": {
+          "$ref": "#/$defs/report"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "parse_errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failed_probes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/comparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comparisons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/comparison"
+          }
+        },
+        "source": {
+          "type": "string"
+        },
+        "snapshot_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "growth_exceeded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "audit",
+        "complete",
+        "parse_errors",
+        "failed_probes",
+        "comparison",
+        "comparisons",
+        "source",
+        "snapshot_path",
+        "growth_exceeded"
+      ],
+      "additionalProperties": true
+    },
+    "matrix": {
+      "type": "object",
+      "properties": {
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "server": {
+                "type": "string"
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "server",
+              "cells"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "clients",
+        "errors",
+        "rows"
+      ],
+      "additionalProperties": true
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "default_severity": {
+          "type": "string"
+        },
+        "fixable": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "remediation": {
+          "type": "string"
+        },
+        "example": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "title",
+        "default_severity",
+        "fixable",
+        "summary",
+        "remediation",
+        "example"
+      ],
+      "additionalProperties": true
+    },
+    "rules": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "$ref": "#/$defs/rule"
+            }
+          },
+          "required": [
+            "rule"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rules": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rule"
+              }
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "template": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "required_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "default_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "transport",
+        "description",
+        "required_env",
+        "command",
+        "args",
+        "default_path"
+      ],
+      "additionalProperties": true
+    },
+    "templates": {
+      "type": "object",
+      "properties": {
+        "templates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/template"
+          }
+        }
+      },
+      "required": [
+        "templates"
+      ],
+      "additionalProperties": true
+    },
+    "export": {
+      "type": "object",
+      "properties": {
+        "output": {
+          "type": "string"
+        },
+        "server_count": {
+          "type": "integer"
+        },
+        "required_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_secrets": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "output",
+        "server_count",
+        "required_env",
+        "include_secrets"
+      ],
+      "additionalProperties": true
+    },
+    "difference": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "server",
+        "status",
+        "fields"
+      ],
+      "additionalProperties": true
+    },
+    "diff": {
+      "type": "object",
+      "properties": {
+        "differences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        }
+      },
+      "required": [
+        "differences"
+      ],
+      "additionalProperties": true
+    },
+    "fixAction": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "before": {},
+        "after": {}
+      },
+      "required": [
+        "code",
+        "client_id",
+        "path",
+        "server_name",
+        "description",
+        "before",
+        "after"
+      ],
+      "additionalProperties": true
+    },
+    "fix": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fixAction"
+          }
+        },
+        "backups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "required_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "dry_run",
+        "actions",
+        "backups",
+        "required_env"
+      ],
+      "additionalProperties": true
+    },
+    "backup": {
+      "type": "object",
+      "properties": {
+        "backup_path": {
+          "type": "string"
+        },
+        "original_path": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "modified_at": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backup_path",
+        "original_path",
+        "client_id",
+        "modified_at",
+        "size_bytes"
+      ],
+      "additionalProperties": true
+    },
+    "backups": {
+      "type": "object",
+      "properties": {
+        "backups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/backup"
+          }
+        }
+      },
+      "required": [
+        "backups"
+      ],
+      "additionalProperties": true
+    },
+    "restore": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/backups"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "dry_run": {
+              "type": "boolean"
+            },
+            "restored_from": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "pre_restore_snapshot": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "dry_run",
+            "restored_from",
+            "target",
+            "pre_restore_snapshot"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "syncAction": {
+      "type": "object",
+      "properties": {
+        "server_name": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "add",
+            "update",
+            "skip"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server_name",
+        "action",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "sync": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/syncAction"
+          }
+        },
+        "backup": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "dry_run",
+        "source",
+        "target",
+        "actions",
+        "backup"
+      ],
+      "additionalProperties": true
+    },
+    "self-install": {
+      "type": "object",
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/syncAction"
+          }
+        },
+        "backup": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launch": {
+          "$ref": "#/$defs/server"
+        }
+      },
+      "required": [
+        "dry_run",
+        "source",
+        "target",
+        "actions",
+        "backup",
+        "launch"
+      ],
+      "additionalProperties": true
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "error",
+        "exit_code"
+      ],
+      "additionalProperties": true
+    },
+    "add": {
+      "$ref": "#/$defs/sync"
+    },
+    "import": {
+      "$ref": "#/$defs/sync"
+    },
+    "doctor": {
+      "$ref": "#/$defs/check"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/add"
+    },
+    {
+      "$ref": "#/$defs/audit"
+    },
+    {
+      "$ref": "#/$defs/check"
+    },
+    {
+      "$ref": "#/$defs/diff"
+    },
+    {
+      "$ref": "#/$defs/doctor"
+    },
+    {
+      "$ref": "#/$defs/export"
+    },
+    {
+      "$ref": "#/$defs/fix"
+    },
+    {
+      "$ref": "#/$defs/import"
+    },
+    {
+      "$ref": "#/$defs/matrix"
+    },
+    {
+      "$ref": "#/$defs/restore"
+    },
+    {
+      "$ref": "#/$defs/rules"
+    },
+    {
+      "$ref": "#/$defs/scan"
+    },
+    {
+      "$ref": "#/$defs/self-install"
+    },
+    {
+      "$ref": "#/$defs/sync"
+    },
+    {
+      "$ref": "#/$defs/templates"
+    },
+    {
+      "$ref": "#/$defs/error"
+    },
+    {
+      "$ref": "#/$defs/mcpCheck"
+    },
+    {
+      "$ref": "#/$defs/mcpAudit"
+    }
+  ]
+}

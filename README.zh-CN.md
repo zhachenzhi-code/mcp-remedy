@@ -12,7 +12,43 @@
 
 **面向多 AI 编程客户端的 MCP Server 配置体检、真实握手探测、Token 审计、一键修复与跨端同步 CLI —— Windows 痛点优先，Python 3.11+ 零外部运行时依赖。**
 
-![mcp-remedy 终端运行演示](docs/demo.svg)
+![本地面板演示数据，展示服务矩阵、Token 分布及诊断告警](docs/dashboard-zh.png)
+
+## v1.0.0 核心新功能
+
+### 稳定 v1 契约与团队策略
+
+提供 CLI、JSON 输出、Bundle v1 和 7 个 MCP 工具的[兼容性契约](docs/v1.md)。通过 [TOML 示例](docs/examples/team.toml) 声明团队客户端、私有规则和按服务限定的豁免。仅在显式传入 `--config` 时加载，请先审核路径及规则。示例只做静态检查，预期返回一条 TEAM001 告警。
+
+```sh
+mcp-remedy --config docs/examples/team.toml check --client team --json
+mcp-remedy contract outputs
+```
+
+可用 `contract cli`、`contract outputs`、`contract bundle` 和 `contract tools` 离线查看各契约。
+
+### 本地只读可视化面板（`mcp-remedy ui`）
+
+在浏览器里对比多个客户端的服务定义，查看规则说明和工具上下文占用。可直接通过 PyPI 运行模拟数据体验：
+
+```sh
+uvx mcp-remedy ui --demo
+```
+
+按 `Ctrl+C` 停止。`ui` 和 `dashboard` 是同一命令，每次会话选择一种模式。
+
+| 命令 | 检查范围 |
+| --- | --- |
+| `mcp-remedy ui --demo` | 仅使用模拟配置和结果，不读取用户配置，不启动配置中的程序。 |
+| `mcp-remedy ui` | 只读扫描本机配置并显示静态告警。在客户端矩阵里点“全部客户端”可查看支持的 17 款客户端。 |
+| `mcp-remedy ui --workspace-only .` | 只检查当前工作区。可改用 `--file 路径` 或 `--client 客户端ID` 缩小范围。 |
+| `mcp-remedy ui --file ./trusted.json --allow-probes` | 启用“运行探测”按钮，点击后需再次确认。深度探测可能启动程序并携带凭据访问网络，请仅用于可信配置。 |
+
+面板使用 Python 标准库，只监听 `127.0.0.1`，默认随机分配端口。`--no-browser` 只打印链接。**请勿分享包含会话令牌的完整链接。** 使用页面里的“刷新”重新扫描，浏览器重新载入后可从终端再次打开原链接。面板没有修改配置的接口。
+
+矩阵表示配置结构状态。完成探测后才会显示实际连接状态和 Token 估算。重新扫描会清空上次探测结果。对比页只显示差异字段名称。可下载 HTML、Markdown 和 SARIF 2.1.0 报告，默认省略原始日志、命令行及本机路径。分享前仍应检查服务名和工具名。
+
+[查看终端演示](docs/demo.svg)
 
 如果你同时使用 Claude Desktop、Claude Code、Cursor、VS Code、Windsurf、Codex CLI、Gemini CLI 或 Antigravity，大概率遇到过这些“玄学”问题：
 - `npx` 在终端里能跑，放到 Windows 桌面客户端里因为少了 `cmd /c` 直接静默挂掉；

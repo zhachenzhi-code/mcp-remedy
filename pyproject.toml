@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-remedy"
-version = "0.6.0"
+version = "1.0.0"
 description = "Diagnose, compare, live-probe, audit, fix, and sync MCP server configurations across AI coding clients (Windows-first, cross-platform)."
 readme = "README.md"
 license = "MIT"
@@ -24,7 +24,7 @@ keywords = [
   "developer-tools",
 ]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
@@ -45,6 +45,7 @@ dependencies = [
 tiktoken = ["tiktoken>=0.7,<1"]
 dev = [
   "pytest>=8.0",
+  "jsonschema>=4.18",
 ]
 
 [project.scripts]
@@ -55,6 +56,9 @@ Homepage = "https://github.com/zhachenzhi-code/mcp-remedy"
 Repository = "https://github.com/zhachenzhi-code/mcp-remedy"
 Issues = "https://github.com/zhachenzhi-code/mcp-remedy/issues"
 Changelog = "https://github.com/zhachenzhi-code/mcp-remedy/blob/main/CHANGELOG.md"
+
+[tool.setuptools.package-data]
+mcp_remedy = ["dashboard.html","contracts/*.json"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

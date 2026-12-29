@@ -375,9 +375,9 @@ def format_backups(entries: list[BackupEntry], theme: Theme) -> str:
     return "\n".join(lines)
 
 
-def format_rules(code: str | None, theme: Theme) -> str:
+def format_rules(code: str | None, theme: Theme, extra: tuple[rules.Rule, ...] = ()) -> str:
     if code is not None:
-        rule = rules.get_rule(code)
+        rule = rules.get_rule(code, extra)
         return "\n".join(
             [
                 theme.bold(f"{rule.code}  {rule.title}"),
@@ -394,7 +394,7 @@ def format_rules(code: str | None, theme: Theme) -> str:
             ]
         )
     lines = [theme.bold(f"{'Category':15} {'Code':9} {'Severity':9} {'Fix':4} Title")]
-    for category, group in rules.CATEGORIES.items():
+    for category, group in [*rules.CATEGORIES.items(), ("Team", extra)]:
         for i, rule in enumerate(group):
             lines.append(
                 f"{category if not i else '':15} {rule.code:9} {rule.default_severity:9} {'yes' if rule.fixable else '-':4} {rule.title}"

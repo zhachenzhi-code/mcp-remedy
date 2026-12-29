@@ -1,0 +1,531 @@
+{
+  "results": {
+    "audit_tokens": "mcpAudit",
+    "check_configs": "mcpCheck",
+    "diff_configs": "diff",
+    "list_backups": "backups",
+    "list_rules": "rules",
+    "scan_configs": "scan",
+    "server_matrix": "matrix"
+  },
+  "tools": [
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "List built-in diagnostic rules or explain one code.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "list_rules"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Discover MCP configurations and redacted servers.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "scan_configs"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "description": "Check configurations and drift. probe=true starts programs or contacts endpoints. Only probe trusted configurations.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "deep": {
+            "default": false,
+            "description": "Start live probes, ping, list advertised resources and prompts.",
+            "type": "boolean"
+          },
+          "jobs": {
+            "default": 1,
+            "maximum": 32,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "probe": {
+            "default": false,
+            "type": "boolean"
+          },
+          "timeout": {
+            "default": 8,
+            "exclusiveMinimum": 0,
+            "maximum": 86400,
+            "type": "number"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "check_configs"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": false
+      },
+      "description": "Live audit of tool costs and duplicate names. Starts programs or contacts endpoints. Only run on trusted configurations.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "budget": {
+            "default": 12000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "context_window": {
+            "default": 128000,
+            "maximum": 1000000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "heavy_threshold": {
+            "default": 400,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "jobs": {
+            "default": 1,
+            "maximum": 32,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "require_exact": {
+            "default": false,
+            "type": "boolean"
+          },
+          "timeout": {
+            "default": 8,
+            "exclusiveMinimum": 0,
+            "maximum": 86400,
+            "type": "number"
+          },
+          "tokenizer": {
+            "default": "estimated",
+            "enum": [
+              "estimated",
+              "o200k_base",
+              "cl100k_base"
+            ],
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "audit_tokens"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Compare portable server fields without returning their values.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "description": "Global client ID or file path.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Global client ID or file path.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
+      "name": "diff_configs"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "List timestamped backups without reading their contents.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "list_backups"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Compare configured servers across clients without probing. Returns clients, rows with status cells, and unreadable columns.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "server_matrix"
+    }
+  ],
+  "version": 1
+}

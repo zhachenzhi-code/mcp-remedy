@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from .handshake import probe_configs
 from .jsonc import strict_loads
 from .matrix import server_matrix
 from .models import ClientConfig
+from .policy import DEFAULT, Policy
 from .protocol import MAX_MESSAGE, MCP_PROTOCOL_VERSION, SUPPORTED
 from .redaction import protected_values, scrub, tool_error_message
 from .rules import list_rules
@@ -171,7 +173,7 @@ def _valid_arguments(schema: dict, args: Any) -> bool:
     return True
 
 
-def _discover(args: dict, backups: bool) -> list[ClientConfig]:
+def _discover(args: dict, backups: bool, policy: Policy = DEFAULT) -> list[ClientConfig]:
     only = args.get("workspace_only", False)
     directory = args.get("workspace")
     if isinstance(only, str):
@@ -184,10 +186,13 @@ def _discover(args: dict, backups: bool) -> list[ClientConfig]:
         workspace=workspace,
         workspace_only=bool(only),
         include_missing=backups,
+        extra=policy.clients,
     )
 
 
-def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -> dict:
+def _diagnostics(
+    configs: list[ClientConfig], args: dict, *, audit_only: bool, policy: Policy = DEFAULT
+) -> dict:
     counter = select_counter(
         args.get("tokenizer", "estimated"), args.get("require_exact", False)
     )
@@ -220,7 +225,7 @@ def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -
             "parse_errors": errors,
         }
 
-    issues = diagnose_configs(configs) + probe_issues(probes)
+    issues = policy.apply(configs, diagnose_configs(configs) + probe_issues(probes))
     return {
         "configs": [c.to_dict() for c in configs],
         "issues": [i.to_dict() for i in issues],
@@ -233,16 +238,18 @@ def _diagnostics(configs: list[ClientConfig], args: dict, *, audit_only: bool) -
     }
 
 
-def _run_tool(name: str, args: dict) -> dict:
+def _run_tool(name: str, args: dict, policy: Policy = DEFAULT) -> dict:
     if name == "list_rules":
-        return list_rules(args.get("code"))
+        return list_rules(args.get("code"), policy.rules)
     if name == "diff_configs":
-        configs = [resolve_endpoint(args[key]) for key in ("source", "target")]
+        configs = [
+            resolve_endpoint(args[key], extra=policy.clients) for key in ("source", "target")
+        ]
         if any(not c.exists or c.parse_error for c in configs):
             raise ValueError("Unreadable endpoint.")
         output = {"differences": compare_configs(*configs)}
     else:
-        configs = _discover(args, name == "list_backups")
+        configs = _discover(args, name == "list_backups", policy)
         if name == "server_matrix":
             return server_matrix(configs)
         if name == "list_backups":
@@ -250,7 +257,9 @@ def _run_tool(name: str, args: dict) -> dict:
         elif name == "scan_configs":
             output = {"configs": [c.to_dict() for c in configs]}
         else:
-            output = _diagnostics(configs, args, audit_only=name == "audit_tokens")
+            output = _diagnostics(
+                configs, args, audit_only=name == "audit_tokens", policy=policy
+            )
     return scrub(output, protected_values(configs))
 
 
@@ -259,7 +268,15 @@ def _error(request_id: Any, code: int, message: str) -> dict:
 
 
 class Session:
-    def __init__(self) -> None:
+    def __init__(self, policy: Policy = DEFAULT) -> None:
+        self.policy = policy
+        self.tools = deepcopy(TOOLS) if policy.clients else TOOLS
+        if policy.clients:
+            ids = sorted([*CLIENT_REGISTRY, *(c.client_id for c in policy.clients)])
+            for tool in self.tools.values():
+                properties = tool["inputSchema"]["properties"]
+                if "client" in properties:
+                    properties["client"]["enum"] = ids
         self.version: str | None = None
         self.ready = False
 
@@ -325,18 +342,18 @@ class Session:
         elif method == "tools/list":
             if params.keys() - {"_meta"}:
                 return _error(seq, -32602, "Invalid list parameters")
-            result = {"tools": list(TOOLS.values())}
+            result = {"tools": list(self.tools.values())}
         else:
             name = params.get("name")
             args = params.get("arguments", {})
             if not isinstance(name, str) or name not in TOOLS:
                 return _error(seq, -32602, "Unknown tool")
             if params.keys() - {"_meta", "name", "arguments"} or not _valid_arguments(
-                TOOLS[name]["inputSchema"], args
+                self.tools[name]["inputSchema"], args
             ):
                 return _error(seq, -32602, "Invalid tool arguments")
             try:
-                data = _run_tool(name, args)
+                data = _run_tool(name, args, self.policy)
                 content = json.dumps(data, allow_nan=False)
             except Exception as exc:  # noqa: BLE001 - isolate untrusted handler failures
                 result = {
@@ -357,8 +374,8 @@ def _encode(response: dict | list) -> bytes:
     return json.dumps(response, separators=(",", ":"), allow_nan=False).encode()
 
 
-def serve() -> int:
-    session = Session()
+def serve(policy: Policy = DEFAULT) -> int:
+    session = Session(policy)
     stream = sys.stdin.buffer
     try:
         while line := stream.readline(MAX_MESSAGE + 1):
