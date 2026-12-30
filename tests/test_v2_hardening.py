@@ -391,11 +391,17 @@ class Task03ClientEmptyAndDefaultSemanticsTests(unittest.TestCase):
         self.assertEqual(r_bad.block_code, "empty_command")
 
     def test_other_client_syntax_counterexamples_preserved(self):
-        # Gemini CLI supports ${VAR}, $VAR, %VAR%
+        # Gemini CLI supports ${VAR} and $VAR everywhere, plus %VAR% on Windows only
         gem_spec = ServerSpec("g", "stdio", command="python", env={"A": "${X}", "B": "$Y", "C": "%Z%"})
         gem_cfg = ClientConfig("gemini-cli", "Gemini CLI", self.root / "s.json", "json_mcp_servers", exists=True, profile=PROFILES["gemini-cli"], servers={"g": gem_spec})
-        r_gem = resolve_server_launch(gem_cfg, gem_spec, env={"X": "1", "Y": "2", "Z": "3"})
-        self.assertEqual(dict(r_gem.env), {"A": "1", "B": "2", "C": "3"})
+        r_gem_win = resolve_server_launch(
+            gem_cfg, gem_spec, env={"X": "1", "Y": "2", "Z": "3"}, platform="win32"
+        )
+        self.assertEqual(dict(r_gem_win.env), {"A": "1", "B": "2", "C": "3"})
+        r_gem_posix = resolve_server_launch(
+            gem_cfg, gem_spec, env={"X": "1", "Y": "2", "Z": "3"}, platform="linux"
+        )
+        self.assertEqual(dict(r_gem_posix.env), {"A": "1", "B": "2", "C": "%Z%"})
 
         # OpenCode {env:VAR}
         oc_spec = ServerSpec("o", "http", url="{env:BASE}/mcp")
