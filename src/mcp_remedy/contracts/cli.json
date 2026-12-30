@@ -49,6 +49,18 @@
       },
       {
         "choices": null,
+        "default": null,
+        "flags": [
+          "--templates"
+        ],
+        "name": "templates",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
         "default": false,
         "flags": [
           "--raw-command"
@@ -386,6 +398,130 @@
         "type": "str"
       }
     ],
+    "auth": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "call": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--client"
+        ],
+        "name": "client",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--server"
+        ],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--tool"
+        ],
+        "name": "tool",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--args"
+        ],
+        "name": "args",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--args-file"
+        ],
+        "name": "args_file",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "Path"
+      },
+      {
+        "choices": null,
+        "default": 15.0,
+        "flags": [
+          "--timeout"
+        ],
+        "name": "timeout",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "float"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--dry-run"
+        ],
+        "name": "dry_run",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
     "check": [
       {
         "choices": [
@@ -515,6 +651,54 @@
       },
       {
         "choices": null,
+        "default": false,
+        "flags": [
+          "--explain"
+        ],
+        "name": "explain",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--why-tool"
+        ],
+        "name": "why_tool",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--require-tool"
+        ],
+        "name": "require_tool",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--require-probes"
+        ],
+        "name": "require_probes",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
         "default": null,
         "flags": [
           "--report"
@@ -537,6 +721,42 @@
         "repeatable": false,
         "required": false,
         "type": "int"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "clients": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [],
+        "name": "client",
+        "nargs": "?",
+        "repeatable": false,
+        "required": false,
+        "type": "str"
       },
       {
         "choices": null,
@@ -621,6 +841,18 @@
       }
     ],
     "dashboard": [
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--allow-writes"
+        ],
+        "name": "allow_writes",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
       {
         "choices": null,
         "default": false,
@@ -835,6 +1067,78 @@
         "type": "str"
       }
     ],
+    "disable": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--to"
+        ],
+        "name": "target",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--dry-run"
+        ],
+        "name": "dry_run",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--no-backup"
+        ],
+        "name": "no_backup",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
     "doctor": [
       {
         "choices": [
@@ -964,6 +1268,54 @@
       },
       {
         "choices": null,
+        "default": false,
+        "flags": [
+          "--explain"
+        ],
+        "name": "explain",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--why-tool"
+        ],
+        "name": "why_tool",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--require-tool"
+        ],
+        "name": "require_tool",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--require-probes"
+        ],
+        "name": "require_probes",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
         "default": null,
         "flags": [
           "--report"
@@ -986,6 +1338,334 @@
         "repeatable": false,
         "required": false,
         "type": "int"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "edit": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--command"
+        ],
+        "name": "server_command",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--clear-command"
+        ],
+        "name": "clear_command",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--arg"
+        ],
+        "name": "arg",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--clear-args"
+        ],
+        "name": "clear_args",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--add-arg"
+        ],
+        "name": "add_arg",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--remove-arg"
+        ],
+        "name": "remove_arg",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--set-env"
+        ],
+        "name": "set_env",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--unset-env"
+        ],
+        "name": "unset_env",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--url"
+        ],
+        "name": "url",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--clear-url"
+        ],
+        "name": "clear_url",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--set-header"
+        ],
+        "name": "set_header",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--unset-header"
+        ],
+        "name": "unset_header",
+        "nargs": null,
+        "repeatable": true,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--cwd"
+        ],
+        "name": "cwd",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--clear-cwd"
+        ],
+        "name": "clear_cwd",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": [
+          "stdio",
+          "http",
+          "sse"
+        ],
+        "default": null,
+        "flags": [
+          "--transport"
+        ],
+        "name": "transport",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--to"
+        ],
+        "name": "target",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--dry-run"
+        ],
+        "name": "dry_run",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--no-backup"
+        ],
+        "name": "no_backup",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "enable": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--to"
+        ],
+        "name": "target",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--dry-run"
+        ],
+        "name": "dry_run",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--no-backup"
+        ],
+        "name": "no_backup",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
       },
       {
         "choices": null,
@@ -1427,6 +2107,250 @@
         "type": "str"
       }
     ],
+    "prompt": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--client"
+        ],
+        "name": "client",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--server"
+        ],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--name"
+        ],
+        "name": "name",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--args"
+        ],
+        "name": "args",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--args-file"
+        ],
+        "name": "args_file",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "Path"
+      },
+      {
+        "choices": null,
+        "default": 15.0,
+        "flags": [
+          "--timeout"
+        ],
+        "name": "timeout",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "float"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "remove": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--to"
+        ],
+        "name": "target",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--dry-run"
+        ],
+        "name": "dry_run",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--no-backup"
+        ],
+        "name": "no_backup",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "resource": [
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--client"
+        ],
+        "name": "client",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--server"
+        ],
+        "name": "server",
+        "nargs": null,
+        "repeatable": false,
+        "required": true,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--uri"
+        ],
+        "name": "uri",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": 15.0,
+        "flags": [
+          "--timeout"
+        ],
+        "name": "timeout",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "float"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
     "restore": [
       {
         "choices": null,
@@ -1808,6 +2732,123 @@
     "serve": [
       {
         "choices": null,
+        "default": false,
+        "flags": [
+          "--allow-writes"
+        ],
+        "name": "allow_writes",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--config"
+        ],
+        "name": "config",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      }
+    ],
+    "snapshot-schema": [
+      {
+        "choices": [
+          "amazon-q",
+          "antigravity",
+          "claude-code",
+          "claude-desktop",
+          "cline",
+          "codex",
+          "continue",
+          "copilot",
+          "cursor",
+          "gemini-cli",
+          "kiro",
+          "opencode",
+          "roo-code",
+          "trae",
+          "vscode",
+          "windsurf",
+          "zed"
+        ],
+        "default": null,
+        "flags": [
+          "--client"
+        ],
+        "name": "client",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--workspace"
+        ],
+        "name": "workspace",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--workspace-only"
+        ],
+        "name": "workspace_only",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "--file"
+        ],
+        "name": "file",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": null,
+        "flags": [
+          "-o",
+          "--output"
+        ],
+        "name": "output",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--json"
+        ],
+        "name": "json",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "choices": null,
         "default": null,
         "flags": [
           "--config"
@@ -1944,6 +2985,18 @@
     "templates": [
       {
         "choices": null,
+        "default": null,
+        "flags": [
+          "--templates"
+        ],
+        "name": "templates",
+        "nargs": null,
+        "repeatable": false,
+        "required": false,
+        "type": "str"
+      },
+      {
+        "choices": null,
         "default": false,
         "flags": [
           "--json"
@@ -1968,6 +3021,18 @@
       }
     ],
     "ui": [
+      {
+        "choices": null,
+        "default": false,
+        "flags": [
+          "--allow-writes"
+        ],
+        "name": "allow_writes",
+        "nargs": 0,
+        "repeatable": false,
+        "required": false,
+        "type": "boolean"
+      },
       {
         "choices": null,
         "default": false,

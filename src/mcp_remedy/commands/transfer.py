@@ -10,10 +10,12 @@ from ..bundle import export_bundle, load_bundle
 from ..discovery import (
     CLIENT_REGISTRY,
 )
+from ..lifecycle import edit_server, patch_server
 from ..models import ClientConfig
+from ..mutations import ServerPatch
 from ..redaction import protected_values, scrub
 from ..sync import compare_configs, execute_sync
-from ..templates import build_self, build_server, list_templates
+from ..templates import build_self, build_server, list_templates, load_templates_file
 from ..ui import (
     Theme,
     format_sync,
@@ -25,14 +27,126 @@ def _names(value: str | None) -> set[str] | None:
     return {s.strip() for s in value.split(",") if s.strip()} if value is not None else None
 
 
+def _cmd_lifecycle(args, cfg: ClientConfig) -> int:
+    data = edit_server(
+        cfg, args.server, args.command, dry_run=args.dry_run, backup=not args.no_backup
+    )
+    data.update(target=str(cfg.path), dry_run=args.dry_run)
+    if args.json:
+        _safe_print(_json(data, [cfg], indent=2))
+    else:
+        status = (
+            "No change" if not data["changed"] else ("Preview" if args.dry_run else "Applied")
+        )
+        _safe_print(
+            f"{status} · {args.command} "
+            + _json(args.server, [cfg])
+            + " in "
+            + _json(str(cfg.path), [cfg])
+        )
+        for key in ("before", "after", "backup"):
+            if key != "backup" or data[key]:
+                _safe_print(key.title() + ": " + _json(data[key], [cfg], ensure_ascii=False))
+    return 0
+
+
+def _extra_templates(args: argparse.Namespace):
+    extra = dict(args.policy.templates)
+    file_path = getattr(args, "templates", None)
+    if file_path:
+        extra.update(load_templates_file(Path(file_path)))
+    return extra or None
+
+
+def _cmd_edit(args: argparse.Namespace, cfg: ClientConfig) -> int:
+    patch = ServerPatch.from_cli(
+        command=args.server_command,
+        clear_command=args.clear_command,
+        args=args.arg,
+        clear_args=args.clear_args,
+        add_args=args.add_arg,
+        remove_args=args.remove_arg,
+        set_env=args.set_env,
+        unset_env=args.unset_env,
+        url=args.url,
+        clear_url=args.clear_url,
+        set_headers=args.set_header,
+        unset_headers=args.unset_header,
+        cwd=args.cwd,
+        clear_cwd=args.clear_cwd,
+        transport=args.transport,
+    )
+    secrets = (*protected_values([cfg]), *patch.secret_values())
+    data = patch_server(
+        cfg, args.server, patch, dry_run=args.dry_run, backup=not args.no_backup
+    )
+    data.update(target=str(cfg.path), dry_run=args.dry_run)
+    if args.json:
+        _safe_print(json.dumps(scrub(data, secrets), indent=2))
+    else:
+        status = (
+            "No change" if not data["changed"] else ("Preview" if args.dry_run else "Applied")
+        )
+        _safe_print(
+            scrub(
+                f"{status} · edit "
+                + json.dumps(args.server)
+                + " in "
+                + json.dumps(str(cfg.path)),
+                secrets,
+            )
+        )
+        field_changes = data.get("field_changes") or []
+        if field_changes:
+            summary = data.get("change_summary") or {}
+            _safe_print(
+                f"Field changes ({summary.get('changed_count', 0)} changed, "
+                f"{summary.get('unchanged', 0)} unchanged):"
+            )
+            for fc in field_changes:
+                note = f" ({fc['note']})" if fc.get("note") else ""
+                _safe_print(f"  - {fc['field']}: {fc['change']}{note}")
+        if args.dry_run and data["changed"]:
+            backup_note = "none (--no-backup)" if args.no_backup else "will create .bak snapshot"
+            _safe_print(f"Backup plan: {backup_note}")
+        if data["changed"]:
+            _safe_print("Session note: reconnect active sessions to pick up changes.")
+        # Annotate redacted value changes on text After snapshot so users see why Before != After
+        after_display = dict(data["after"]) if isinstance(data.get("after"), dict) else data.get("after")
+        if isinstance(after_display, dict) and field_changes:
+            mod_env = [
+                fc["field"].removeprefix("env.")
+                for fc in field_changes
+                if fc["field"].startswith("env.") and fc["change"] == "modified"
+            ]
+            mod_hdr = [
+                fc["field"].removeprefix("headers.")
+                for fc in field_changes
+                if fc["field"].startswith("headers.") and fc["change"] == "modified"
+            ]
+            if mod_env:
+                after_display["env_modified"] = mod_env
+            if mod_hdr:
+                after_display["headers_modified"] = mod_hdr
+        for key, val in (("before", data.get("before")), ("after", after_display), ("backup", data.get("backup"))):
+            if key != "backup" or val:
+                _safe_print(
+                    key.title()
+                    + ": "
+                    + json.dumps(scrub(val, secrets), ensure_ascii=False)
+                )
+    return 0
+
+
 def _cmd_templates(args: argparse.Namespace) -> int:
-    templates = list_templates()
+    templates = list_templates(_extra_templates(args))
     if args.json:
         _safe_print(_json({"templates": templates}, indent=2))
     else:
         for row in templates:
             env = ", ".join(row["required_env"]) or "-"
-            _safe_print(f"{row['name']:20} {row['transport']}  env: {env}")
+            source = " [custom]" if row.get("source") == "custom" else ""
+            _safe_print(f"{row['name']:20} {row['transport']}  env: {env}{source}")
             _safe_print(f"  {row['description']}")
     return 0
 
@@ -99,6 +213,7 @@ def _cmd_sync(args: argparse.Namespace, theme: Theme, resolve_endpoint) -> int:
             args=args.arg,
             env=args.env,
             raw_command=args.raw_command,
+            extra=_extra_templates(args),
         )
         source = ClientConfig(
             "template",

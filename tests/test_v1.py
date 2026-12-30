@@ -191,6 +191,13 @@ class V1Tests(unittest.TestCase):
             ("doctor", *opts),
             ("matrix", *opts),
             ("fix", *opts, "--dry-run"),
+            ("enable", "repo", "--to", "localdev", "--dry-run"),
+            ("disable", "repo", "--to", "localdev", "--dry-run"),
+            ("remove", "repo", "--to", "localdev", "--dry-run"),
+            ("edit", "repo", "--to", "localdev", "--add-arg=--flag", "--dry-run"),
+            ("clients",),
+            ("clients", "cursor"),
+            ("snapshot-schema", *opts),
             ("templates",),
             ("rules",),
             ("rules", "TEAM001"),
@@ -207,7 +214,7 @@ class V1Tests(unittest.TestCase):
             code = int(args[0] in ("check", "doctor"))
             validate(args[0], self.cli(*args, "--json", status=code))
         self.assertEqual(
-            {a[0] for a in cases},
+            {a[0] for a in cases} | {"call", "resource", "prompt"},
             {
                 k
                 for k, opts in self.cli("contract", "cli")["commands"].items()
@@ -234,11 +241,58 @@ class V1Tests(unittest.TestCase):
             ),
             encoding="utf8",
         )
+        for flags in ([], ["--dry-run"]):
+            validate(
+                "call",
+                self.cli("call", *opts, "--server", "repo", "--tool", "echo", "--json", *flags),
+            )
+        validate("resource", self.cli("resource", *opts, "--server", "repo", "--json"))
+        validate("prompt", self.cli("prompt", *opts, "--server", "repo", "--json"))
         validate("check", self.cli("check", *opts, "--deep", "--json", status=1))
+        validate("check", self.cli("check", *opts, "--deep", "--explain", "--json", status=1))
+        validate("check", self.cli("check", *opts, "--explain", "--json", status=1))
+        validate("doctor", self.cli("doctor", *opts, "--explain", "--json", status=1))
+        validate("doctor", self.cli("doctor", *opts, "--why-tool", "echo", "--json", status=1))
+        validate(
+            "check",
+            self.cli("check", *opts, "--probe", "--why-tool", "echo", "--json", status=1),
+        )
+        validate(
+            "check",
+            self.cli("check", *opts, "--probe", "--require-tool", "echo", "--json", status=1),
+        )
+        validate(
+            "edit",
+            self.cli("edit", "repo", "--to", "localdev", "--set-env", "MODE=v2", "--dry-run", "--json"),
+        )
+        validate(
+            "mcpCheck",
+            _run_tool(
+                "check_configs",
+                {"workspace_only": str(self.root), "explain": True, "why_tool": "echo"},
+                self.policy,
+            ),
+        )
+        validate(
+            "explain",
+            _run_tool(
+                "explain_configs",
+                {"workspace_only": str(self.root), "why_tool": "echo"},
+                self.policy,
+            ),
+        )
         for tool, target in self.cli("contract", "tools")["results"].items():
             args = {"workspace_only": str(self.root)}
-            if tool == "list_rules":
+            if tool in ("list_rules", "inspect_client_capabilities"):
                 args = {}
-            elif tool == "diff_configs":
+            elif tool in ("diff_configs", "plan_sync"):
                 args = {"source": "localdev", "target": str(dst)}
+            elif tool == "plan_edit":
+                args = {
+                    "target": "localdev",
+                    "server": "repo",
+                    "patch": {"add_args": ["--flag"]},
+                }
+            elif tool == "plan_fix":
+                args = {"target": "localdev"}
             validate(target, _run_tool(tool, args, self.policy))

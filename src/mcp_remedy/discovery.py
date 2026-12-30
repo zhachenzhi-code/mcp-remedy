@@ -8,21 +8,29 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .clients import PROFILES, ClientProfile, ProfileOverride, generic_profile
 from .models import ClientConfig, ConfigFormat
 from .parsers import load_client_config
 from .storage import validate_file_path
 
+ClientDescriptor = ClientProfile
+CLIENT_REGISTRY: dict[str, ClientProfile] = PROFILES
+
 
 @dataclass(frozen=True)
-class ClientDescriptor:
+class ExtraClient:
     client_id: str
     client_name: str
     config_format: ConfigFormat
-
-
-@dataclass(frozen=True)
-class ExtraClient(ClientDescriptor):
     path: Path
+    profile_override: ProfileOverride | None = None
+
+    @property
+    def profile(self) -> ClientProfile:
+        base = generic_profile(
+            self.config_format, self.client_id, self.client_name, path=self.path
+        )
+        return self.profile_override.apply(base) if self.profile_override else base
 
     def config(self, *, workspace: bool = False) -> ClientConfig:
         validate_file_path(self.path)
@@ -33,29 +41,9 @@ class ExtraClient(ClientDescriptor):
             self.config_format,
             scope="workspace" if workspace else "custom",
             exists=self.path.is_file(),
+            profile=self.profile,
         )
         return load_client_config(cfg) if cfg.exists else cfg
-
-
-CLIENT_REGISTRY: dict[str, ClientDescriptor] = {
-    "opencode": ClientDescriptor("opencode", "OpenCode", "json_opencode"),
-    "copilot": ClientDescriptor("copilot", "GitHub Copilot CLI", "json_copilot"),
-    "claude-desktop": ClientDescriptor("claude-desktop", "Claude Desktop", "json_mcp_servers"),
-    "claude-code": ClientDescriptor("claude-code", "Claude Code", "json_mcp_servers"),
-    "cursor": ClientDescriptor("cursor", "Cursor", "json_mcp_servers"),
-    "vscode": ClientDescriptor("vscode", "VS Code", "json_vscode_servers"),
-    "windsurf": ClientDescriptor("windsurf", "Windsurf", "json_mcp_servers"),
-    "codex": ClientDescriptor("codex", "Codex CLI", "toml_codex"),
-    "gemini-cli": ClientDescriptor("gemini-cli", "Gemini CLI", "json_mcp_servers"),
-    "antigravity": ClientDescriptor("antigravity", "Antigravity", "json_mcp_servers"),
-    "trae": ClientDescriptor("trae", "Trae", "json_mcp_servers"),
-    "amazon-q": ClientDescriptor("amazon-q", "Amazon Q CLI", "json_mcp_servers"),
-    "kiro": ClientDescriptor("kiro", "Kiro", "json_mcp_servers"),
-    "cline": ClientDescriptor("cline", "Cline (VS Code)", "json_mcp_servers"),
-    "roo-code": ClientDescriptor("roo-code", "Roo Code (VS Code)", "json_mcp_servers"),
-    "zed": ClientDescriptor("zed", "Zed", "json_zed_context_servers"),
-    "continue": ClientDescriptor("continue", "Continue", "json_continue_mcp"),
-}
 
 
 def _default_global_paths(
@@ -142,6 +130,7 @@ def _workspace_paths(workspace: Path) -> dict[str, list[Path]]:
         "claude-code": [workspace / ".mcp.json"],
         "cursor": [workspace / ".cursor" / "mcp.json"],
         "vscode": [workspace / ".vscode" / "mcp.json"],
+        "codex": [workspace / ".codex" / "config.toml"],
         "trae": [workspace / ".trae" / "mcp.json"],
         "kiro": [workspace / ".kiro" / "settings" / "mcp.json"],
     }
@@ -166,7 +155,12 @@ def get_primary_config_path(
     return (existing or paths)[0], desc.config_format, desc.client_name
 
 
-def resolve_endpoint(value: str, *, extra: tuple[ExtraClient, ...] = ()) -> ClientConfig:
+def resolve_endpoint(
+    value: str,
+    *,
+    extra: tuple[ExtraClient, ...] = (),
+    overrides: dict[str, ProfileOverride] | None = None,
+) -> ClientConfig:
     """Resolve a global client ID or a user-supplied file, including new targets."""
     for client in extra:
         if value == client.client_id:
@@ -174,7 +168,10 @@ def resolve_endpoint(value: str, *, extra: tuple[ExtraClient, ...] = ()) -> Clie
     if value not in CLIENT_REGISTRY:
         return load_custom_config(Path(value))
     path, fmt, name = get_primary_config_path(value)
-    cfg = ClientConfig(value, name, path, fmt, exists=path.is_file())
+    profile = CLIENT_REGISTRY[value]
+    if overrides and value in overrides:
+        profile = overrides[value].apply(profile)
+    cfg = ClientConfig(value, name, path, fmt, exists=path.is_file(), profile=profile)
     return load_client_config(cfg) if cfg.exists else cfg
 
 
@@ -186,6 +183,8 @@ def infer_config_format(path: Path) -> ConfigFormat:
         return "json_mcp_servers"
     if name == "mcp.json" and parts_lower[-3:-1] == [".kiro", "settings"]:
         return "json_mcp_servers"
+    if name in ("continue.json", "continue.jsonc"):
+        return "json_continue_mcp"
     if name in ("opencode.json", "opencode.jsonc"):
         return "json_opencode"
     if name == "mcp-config.json" or (
@@ -211,6 +210,7 @@ def discover_configs(
     workspace: Path | None = None,
     include_missing: bool = False,
     extra: tuple[ExtraClient, ...] = (),
+    overrides: dict[str, ProfileOverride] | None = None,
     workspace_only: bool = False,
     platform: str | None = None,
     home: Path | None = None,
@@ -236,6 +236,7 @@ def discover_configs(
 
     results: list[ClientConfig] = []
     seen_paths: set[str] = set()
+    by_physical_path: dict[str, ClientConfig] = {}
 
     def _add(cid: str, path: Path, scope: Literal["global", "workspace"]) -> None:
         key = f"{cid}:{os.path.normcase(str(path))}"
@@ -247,7 +248,29 @@ def discover_configs(
         exists = path.is_file()
         if not exists and not include_missing:
             return
+        physical_key = os.path.normcase(str(path.resolve() if exists else path))
+        existing = by_physical_path.get(physical_key)
+        if existing is not None and scope == existing.scope:
+            if cid not in existing.candidate_clients:
+                # Preserve claude-code as primary owner of root .mcp.json while keeping copilot.
+                if cid == "claude-code" and path.name == ".mcp.json":
+                    desc = CLIENT_REGISTRY[cid]
+                    profile = (
+                        overrides[cid].apply(desc) if overrides and cid in overrides else desc
+                    )
+                    existing.client_id = cid
+                    existing.client_name = desc.client_name
+                    existing.config_format = desc.config_format
+                    existing.profile = profile
+                    existing.candidate_clients = (cid, *existing.candidate_clients)
+                    if exists:
+                        load_client_config(existing)
+                else:
+                    existing.candidate_clients = (*existing.candidate_clients, cid)
+            return
         desc = CLIENT_REGISTRY[cid]
+        profile = overrides[cid].apply(desc) if overrides and cid in overrides else desc
+        trust_gated = scope == "workspace" and profile.workspace_trust_required
         cfg = ClientConfig(
             client_id=cid,
             client_name=desc.client_name,
@@ -255,9 +278,15 @@ def discover_configs(
             config_format=desc.config_format,
             scope=scope,
             exists=exists,
+            profile=profile,
+            candidate_clients=(cid,),
+            host_trust_required=trust_gated,
+            execution_allowed=not trust_gated,
+            write_allowed=not trust_gated,
         )
         if exists:
             load_client_config(cfg)
+        by_physical_path[physical_key] = cfg
         results.append(cfg)
 
     for cid in selected:
@@ -276,9 +305,6 @@ def discover_configs(
         for p in global_map.get(cid, []):
             _add(cid, p, "global")
         for p in ws_map.get(cid, []):
-            # One physical .mcp.json can be consumed by both tools. Probe/fix it once.
-            if cid == "copilot" and p.name == ".mcp.json" and "claude-code" in selected:
-                continue
             _add(cid, p, "workspace")
 
     return results
@@ -295,6 +321,7 @@ def load_custom_config(path: Path, client_id: str = "custom") -> ClientConfig:
         config_format=fmt,
         scope="custom",
         exists=resolved.is_file(),
+        profile=generic_profile(fmt, client_id, "Custom Config", path=resolved),
     )
     if cfg.exists:
         load_client_config(cfg)

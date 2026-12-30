@@ -45,11 +45,13 @@ def _cmd_audit(args: argparse.Namespace, theme: Theme, configs: list[ClientConfi
         for name in args.baseline or []
     ]
     parse_errors = [cfg.parse_error for cfg in configs if cfg.parse_error]
+    skipped_untrusted = [cfg for cfg in configs if not cfg.execution_allowed]
+    executable = [cfg for cfg in configs if cfg.execution_allowed]
     probes = (
         read_exports(args.schema_file, counter)
         if args.schema_file
         else probe_configs(
-            configs, server=args.server, timeout=args.timeout, jobs=args.jobs, counter=counter
+            executable, server=args.server, timeout=args.timeout, jobs=args.jobs, counter=counter
         )
     )
 
@@ -62,7 +64,7 @@ def _cmd_audit(args: argparse.Namespace, theme: Theme, configs: list[ClientConfi
     )
 
     failed = [probe for probe in probes if not probe.ok]
-    complete = not failed and not parse_errors
+    complete = not failed and not parse_errors and not skipped_untrusted
     comparisons = []
     saved = None
     secrets = protected_values(configs)
@@ -110,6 +112,11 @@ def _cmd_audit(args: argparse.Namespace, theme: Theme, configs: list[ClientConfi
         )
     else:
         _safe_print(scrub(format_audit(report, theme), secrets))
+        for cfg in skipped_untrusted:
+            _safe_print(
+                f"  [SKIP] {cfg.client_name} project config requires host trust ({cfg.path}). "
+                "Pass --file explicitly to audit it."
+            )
         for error in parse_errors:
             _safe_print(scrub(f"  [FAIL] {error}"))
         for comparison in comparisons:

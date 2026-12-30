@@ -6,13 +6,15 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path, PureWindowsPath
 
 from . import rules
+from .clients import profile_for
 from .endpoints import valid_http_url
 from .field_fixes import can_normalize, unquoted_executable
 from .models import ClientConfig, DiagnosticIssue, ServerSpec
+from .resolver import ResolvedLaunch, resolve_configs, resolve_server_launch
 from .security import inspect_launch
 from .sync import changed_fields
 
@@ -129,11 +131,11 @@ def _resolve_command(
     cmd = command.strip()
     if not cmd:
         return None
-    expanded = os.path.expandvars(os.path.expanduser(cmd))
+    expanded = os.path.expanduser(cmd)
     p = Path(expanded)
     if p.is_absolute() or os.sep in expanded or "/" in expanded:
         if cwd and not p.is_absolute():
-            p = Path(os.path.expandvars(os.path.expanduser(cwd))) / p
+            p = Path(os.path.expanduser(cwd)) / p
         return str(p) if p.is_file() else None
     return which_fn(expanded)
 
@@ -144,12 +146,18 @@ def diagnose_server(
     *,
     platform: str | None = None,
     which_fn: Callable[[str], str | None] = shutil.which,
+    ignored_env: tuple[str, ...] = (),
+    resolved: ResolvedLaunch | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> list[DiagnosticIssue]:
     """Run static diagnostics against a single ServerSpec."""
     plat = platform or sys.platform
     is_win = plat.startswith("win")
     issues: list[DiagnosticIssue] = []
     path_str = str(cfg.path)
+    res = resolved or resolve_server_launch(
+        cfg, spec, env=env, platform=plat, ignored_env=ignored_env
+    )
 
     if "_invalid" in spec.raw:
         issues.append(
@@ -224,13 +232,18 @@ def diagnose_server(
                 )
 
             cmd_clean = raw_cmd.strip()
-            cmd_base = PureWindowsPath(cmd_clean).stem.lower()
+            cmd_has_unresolved = any(
+                r.field == "command" and r.status != "resolved" for r in res.references
+            )
+            effective_cmd = res.command if res.command is not None else cmd_clean
+            cmd_base = PureWindowsPath(effective_cmd).stem.lower()
 
             # Windows npx/pnpm/bunx without cmd /c wrapper
             if (
                 is_win
-                and is_batch_runner(cmd_clean)
-                and not _is_cmd_wrapped(cmd_clean, spec.args)
+                and not cmd_has_unresolved
+                and is_batch_runner(effective_cmd)
+                and not _is_cmd_wrapped(effective_cmd, list(res.args))
             ):
                 issues.append(
                     rules.WIN001.issue(
@@ -250,27 +263,29 @@ def diagnose_server(
                     )
                 )
 
-            resolved = _resolve_command(cmd_clean, which_fn=which_fn, cwd=spec.cwd)
-            if resolved is None:
-                issues.append(
-                    rules.MCP005.issue(
-                        fixable=is_win
-                        and not bad_fields
-                        and unquoted_executable(cmd_clean) is not None,
-                        message=f"Command '{cmd_clean}' was not found on PATH or at the specified path.",
-                        client_id=cfg.client_id,
-                        path=path_str,
-                        server_name=spec.name,
-                        suggestion="Install the binary, add it to PATH, or specify its absolute executable path.",
-                    )
+            if not cmd_has_unresolved:
+                resolved_exe = _resolve_command(
+                    effective_cmd, which_fn=which_fn, cwd=res.cwd
                 )
-            else:
-                if is_win and is_windowsapps_stub(resolved) and cmd_base.startswith("python"):
+                if resolved_exe is None:
+                    issues.append(
+                        rules.MCP005.issue(
+                            fixable=is_win
+                            and not bad_fields
+                            and unquoted_executable(cmd_clean) is not None,
+                            message=f"Command '{cmd_clean}' was not found on PATH or at the specified path.",
+                            client_id=cfg.client_id,
+                            path=path_str,
+                            server_name=spec.name,
+                            suggestion="Install the binary, add it to PATH, or specify its absolute executable path.",
+                        )
+                    )
+                elif is_win and is_windowsapps_stub(resolved_exe) and cmd_base.startswith("python"):
                     issues.append(
                         rules.WIN002.issue(
                             fixable=not bad_fields,
                             message=(
-                                f"'{cmd_clean}' resolves to Microsoft Store alias stub ({resolved}), "
+                                f"'{cmd_clean}' resolves to Microsoft Store alias stub ({resolved_exe}), "
                                 "which often fails with OS error 1920 or opens the Store."
                             ),
                             client_id=cfg.client_id,
@@ -295,22 +310,30 @@ def diagnose_server(
                 )
 
         if spec.cwd:
-            cwd_path = Path(os.path.expandvars(os.path.expanduser(spec.cwd)))
-            if not cwd_path.is_dir():
-                issues.append(
-                    rules.MCP006.issue(
-                        message=f"Working directory 'cwd' does not exist: {spec.cwd}",
-                        client_id=cfg.client_id,
-                        path=path_str,
-                        server_name=spec.name,
-                        suggestion="Create the directory or update 'cwd' to a valid path.",
+            cwd_has_unresolved = any(
+                r.field == "cwd" and r.status != "resolved" for r in res.references
+            )
+            if not cwd_has_unresolved:
+                cwd_path = Path(res.cwd or os.path.expanduser(spec.cwd))
+                if not cwd_path.is_dir():
+                    issues.append(
+                        rules.MCP006.issue(
+                            message=f"Working directory 'cwd' does not exist: {spec.cwd}",
+                            client_id=cfg.client_id,
+                            path=path_str,
+                            server_name=spec.name,
+                            suggestion="Create the directory or update 'cwd' to a valid path.",
+                        )
                     )
-                )
 
     # HTTP / SSE diagnostics
     if spec.transport in ("http", "sse"):
         url = (spec.url or "").strip()
-        if not valid_http_url(url):
+        url_has_unresolved = any(
+            r.field == "url" and r.status != "resolved" for r in res.references
+        )
+        effective_url = res.url if res.url is not None else url
+        if not url_has_unresolved and not valid_http_url(effective_url):
             issues.append(
                 rules.MCP007.issue(
                     message="Invalid MCP URL, credentials in URL, or unsupported URL fragment.",
@@ -332,14 +355,30 @@ def diagnose_server(
                 )
             )
 
-    issues.extend(inspect_launch(cfg, spec))
+    if res.diverging_candidates:
+        cands = ", ".join(res.diverging_candidates)
+        issues.append(
+            rules.MCP015.issue(
+                message=(
+                    f"Shared config '{cfg.path.name}' resolves differently across candidate "
+                    f"clients ({cands}). Select one target client explicitly with --client."
+                ),
+                client_id=cfg.client_id,
+                path=path_str,
+                server_name=spec.name,
+            )
+        )
+
+    issues.extend(inspect_launch(cfg, spec, ignored_env=ignored_env, resolved=res))
 
     # Secret hygiene checks across env and headers
+    can_extract = profile_for(cfg).env_style != "none"
     for env_key, env_val in spec.env.items():
         if _looks_like_plaintext_secret(env_key, env_val):
             issues.append(
                 rules.SEC001.issue(
-                    fixable=spec.transport == "stdio"
+                    fixable=can_extract
+                    and spec.transport == "stdio"
                     and not bad_fields
                     and bool(re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", env_key)),
                     message=f"Environment variable '{env_key}' appears to contain a hardcoded secret.",
@@ -370,6 +409,9 @@ def diagnose_config(
     *,
     platform: str | None = None,
     which_fn: Callable[[str], str | None] = shutil.which,
+    ignored_env: tuple[str, ...] = (),
+    resolutions: Mapping[str, ResolvedLaunch] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> list[DiagnosticIssue]:
     """Run static diagnostics on an entire ClientConfig."""
     issues: list[DiagnosticIssue] = []
@@ -389,14 +431,55 @@ def diagnose_config(
         )
         return issues
 
-    for spec in cfg.servers.values():
-        issues.extend(diagnose_server(cfg, spec, platform=platform, which_fn=which_fn))
+    if cfg.host_trust_required:
+        issues.append(
+            rules.MCP014.issue(
+                message=(
+                    f"{cfg.client_name} project config discovered statically; host trust state "
+                    "is unverified. Automatic probes and fixes skip this file unless selected via --file."
+                ),
+                client_id=cfg.client_id,
+                path=str(cfg.path),
+            )
+        )
+
+    for name, spec in cfg.servers.items():
+        issues.extend(
+            diagnose_server(
+                cfg,
+                spec,
+                platform=platform,
+                which_fn=which_fn,
+                ignored_env=ignored_env,
+                resolved=resolutions.get(name) if resolutions else None,
+                env=env,
+            )
+        )
     return issues
 
 
-def diagnose_configs(configs: list[ClientConfig]) -> list[DiagnosticIssue]:
+def diagnose_configs(
+    configs: list[ClientConfig],
+    *,
+    ignored_env: tuple[str, ...] = (),
+    resolutions: Mapping[tuple[int, str], ResolvedLaunch] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[DiagnosticIssue]:
     """Run static checks in discovery order, then compare enabled definitions."""
-    issues = [issue for config in configs for issue in diagnose_config(config)]
+    if resolutions is None:
+        resolutions = resolve_configs(configs, env=env, ignored_env=ignored_env)
+    issues: list[DiagnosticIssue] = []
+    for idx, config in enumerate(configs):
+        per_cfg = {
+            name: resolutions[(idx, name)]
+            for name in config.servers
+            if (idx, name) in resolutions
+        }
+        issues.extend(
+            diagnose_config(
+                config, ignored_env=ignored_env, resolutions=per_cfg, env=env
+            )
+        )
     issues.extend(diagnose_drift(configs))
     return issues
 

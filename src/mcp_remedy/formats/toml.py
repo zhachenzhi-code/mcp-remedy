@@ -44,6 +44,7 @@ def _render_toml(text: str, old: dict[str, Any], entries: dict[str, Any]) -> str
     """Leave unchanged tables intact. The caller verifies the entire document after editing."""
     changed = {key for key in old.keys() | entries.keys() if old.get(key) != entries.get(key)}
     lines: list[str] = []
+    trailing: list[str] = []
     skip = False
     for line in text.splitlines(keepends=True):
         stripped = line.strip()
@@ -53,10 +54,20 @@ def _render_toml(text: str, old: dict[str, Any], entries: dict[str, Any]) -> str
             except ValueError:
                 pass
             else:
+                # A comment above the next table belongs to the surrounding
+                # document. Buffer only complete comment lines between tables.
+                if skip:
+                    lines.extend(trailing)
+                    trailing.clear()
                 root = section.get("mcp_servers")
                 skip = isinstance(root, dict) and bool(changed.intersection(root))
         if not skip:
             lines.append(line)
+        elif stripped.startswith("#") or (not stripped and trailing):
+            trailing.append(line)
+        else:
+            trailing.clear()
+    lines.extend(trailing)
     result = "".join(lines)
     eol = "\r\n" if "\r\n" in text else "\n"
     for name, entry in entries.items():
@@ -76,5 +87,7 @@ def _render_toml(text: str, old: dict[str, Any], entries: dict[str, Any]) -> str
                 )
         if result and not result.endswith("\n"):
             result += eol
-        result += (eol if result else "") + eol.join(block) + eol
+        result += (
+            (eol if result and not result.endswith(eol * 2) else "") + eol.join(block) + eol
+        )
     return result

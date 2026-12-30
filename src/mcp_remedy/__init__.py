@@ -1,4 +1,4 @@
-"""mcp-remedy: Diagnose, probe, auto-fix, and sync MCP server configs."""
+"""mcp-remedy: Local-first MCP management, diagnostics, and debugging platform."""
 
 __all__ = ["__version__"]
-__version__ = "1.0.0"
+__version__ = "1.1.0"

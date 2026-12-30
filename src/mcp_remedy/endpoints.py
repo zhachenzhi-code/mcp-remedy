@@ -7,7 +7,11 @@ from urllib.parse import urljoin, urlsplit
 
 
 def _check_text(value: str) -> None:
-    if not value or any(ch in "\\#" or ch.isspace() or not ch.isprintable() for ch in value):
+    if (
+        not value
+        or re.search(r"%(?![0-9a-fA-F]{2})", value)
+        or any(ch in "\\#" or ch.isspace() or not ch.isprintable() for ch in value)
+    ):
         raise ValueError("Invalid HTTP endpoint characters.")
 
 
@@ -39,6 +43,8 @@ def sse_endpoint(base: str, path: str) -> str:
     parts = urlsplit(path)
     if (parts.scheme or path.startswith("//")) and not parts.netloc:
         raise ValueError("Invalid legacy SSE endpoint authority.")
+    if not parts.scheme and ":" in parts.path.partition("/")[0]:
+        raise ValueError("Invalid legacy SSE endpoint path.")
     endpoint = urljoin(base, path)
     if origin(endpoint) != origin(base):
         raise ValueError("Refusing cross-origin legacy SSE endpoint")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from . import __version__
 from .discovery import (
@@ -33,7 +34,15 @@ def build_parser(extra_clients=()) -> argparse.ArgumentParser:
     contract = sub.add_parser("contract", help="Print a frozen v1 contract as JSON.")
     contract.add_argument("name", choices=["cli", "outputs", "bundle", "tools"])
     panel = sub.add_parser(
-        "ui", aliases=["dashboard"], help="Open a read-only local dashboard."
+        "ui",
+        aliases=["dashboard"],
+        help="Open the local dashboard (read-only by default).",
+        allow_abbrev=False,
+    )
+    panel.add_argument(
+        "--allow-writes",
+        action="store_true",
+        help="Allow reviewed edits to scanned configs with automatic backups.",
     )
     panel.add_argument(
         "--demo",
@@ -57,17 +66,34 @@ def build_parser(extra_clients=()) -> argparse.ArgumentParser:
     panel.add_argument(
         "--allow-probes",
         action="store_true",
-        help="Allow explicit live probes of trusted configs from the dashboard.",
+        help="Allow confirmed live probes and tool calls on trusted servers from the dashboard.",
     )
     panel.add_argument("--timeout", type=float, default=8.0)
     panel.add_argument("--budget", type=int, default=12000)
     _add_jobs(panel)
     panel.set_defaults(json=False)
-    sub.add_parser("serve", help="Serve diagnostic MCP tools over JSON-RPC stdio.")
+    serve_cmd = sub.add_parser(
+        "serve", help="Serve diagnostic and planning MCP tools over JSON-RPC stdio."
+    )
+    serve_cmd.add_argument(
+        "--allow-writes",
+        action="store_true",
+        help="Also expose gated write tools (apply_edit) that require explicit confirm=true.",
+    )
     rules = sub.add_parser("rules", help="List diagnostic rules or explain one code.")
     rules.add_argument("code", nargs="?", metavar="CODE")
     rules.add_argument("--json", action="store_true")
+    clients_cmd = sub.add_parser(
+        "clients", help="List client capability profiles or inspect one client."
+    )
+    clients_cmd.add_argument("client", nargs="?", metavar="CLIENT")
+    clients_cmd.add_argument("--json", action="store_true")
     catalog = sub.add_parser("templates", help="List offline MCP server templates.")
+    catalog.add_argument(
+        "--templates",
+        metavar="FILE.toml",
+        help="Load additional custom templates from a trusted TOML file.",
+    )
     catalog.add_argument("--json", action="store_true")
     add = sub.add_parser("add", help="Add an offline server template to a config.")
     add.add_argument("template")
@@ -75,6 +101,11 @@ def build_parser(extra_clients=()) -> argparse.ArgumentParser:
     add.add_argument("--arg", action="append", help="Append one argument. Repeat for more.")
     add.add_argument(
         "--env", action="append", metavar="KEY=VALUE", help="Set a server variable."
+    )
+    add.add_argument(
+        "--templates",
+        metavar="FILE.toml",
+        help="Load additional custom templates from a trusted TOML file.",
     )
     add.add_argument("--raw-command", action="store_true", help="Skip Windows cmd /c wrapping.")
     add.set_defaults(only=None, exclude=None, include_disabled=False)
@@ -103,12 +134,168 @@ def build_parser(extra_clients=()) -> argparse.ArgumentParser:
         "--name", default="mcp-remedy", help="Alias for the diagnostic server."
     )
     register.set_defaults(only=None, exclude=None, include_disabled=False)
-    for command in (add, load, register):
+    lifecycle = []
+    for verb in ("enable", "disable", "remove"):
+        action = sub.add_parser(
+            verb, help=f"{verb.title()} one configured server.", allow_abbrev=False
+        )
+        action.add_argument("server")
+        lifecycle.append(action)
+    editor = sub.add_parser(
+        "edit",
+        help="Edit fields of an existing server in place with backup.",
+        allow_abbrev=False,
+    )
+    editor.add_argument("server")
+    editor.add_argument(
+        "--command", dest="server_command", help="Set stdio command executable."
+    )
+    editor.add_argument(
+        "--clear-command", action="store_true", help="Remove command and args."
+    )
+    editor.add_argument(
+        "--arg",
+        action="append",
+        help="Replace args list. Repeat for multiple values (use --arg=--flag for leading dashes).",
+    )
+    editor.add_argument("--clear-args", action="store_true", help="Remove all arguments.")
+    editor.add_argument(
+        "--add-arg",
+        action="append",
+        help="Append one argument (use --add-arg=--flag for leading dashes).",
+    )
+    editor.add_argument(
+        "--remove-arg",
+        action="append",
+        help="Remove matching argument (use --remove-arg=--flag for leading dashes).",
+    )
+    editor.add_argument(
+        "--set-env", action="append", metavar="KEY=VALUE", help="Set or update an env variable."
+    )
+    editor.add_argument(
+        "--unset-env", action="append", metavar="KEY", help="Remove an env variable."
+    )
+    editor.add_argument("--url", help="Set HTTP/SSE endpoint URL.")
+    editor.add_argument("--clear-url", action="store_true", help="Remove endpoint URL.")
+    editor.add_argument(
+        "--set-header",
+        action="append",
+        metavar="KEY=VALUE",
+        help="Set or update an HTTP header.",
+    )
+    editor.add_argument(
+        "--unset-header", action="append", metavar="KEY", help="Remove an HTTP header."
+    )
+    editor.add_argument("--cwd", help="Set working directory.")
+    editor.add_argument("--clear-cwd", action="store_true", help="Remove working directory.")
+    editor.add_argument(
+        "--transport",
+        choices=("stdio", "http", "sse"),
+        help="Explicitly set transport type.",
+    )
+    lifecycle.append(editor)
+    snap = sub.add_parser(
+        "snapshot-schema",
+        help="Export a fully redacted structural schema snapshot for issue reports or fixtures.",
+        allow_abbrev=False,
+    )
+    snap.add_argument("--client", choices=client_choices, help="Limit to one client.")
+    snap.add_argument("--workspace", help="Include workspace-level MCP configs.")
+    snap.add_argument(
+        "--workspace-only",
+        metavar="DIR",
+        help="Only read configs under this workspace. Ignore global profiles.",
+    )
+    snap.add_argument("--file", help="Snapshot a specific config file.")
+    snap.add_argument(
+        "-o", "--output", metavar="SNAPSHOT.json", help="Write snapshot to a new .json file."
+    )
+    snap.add_argument("--json", action="store_true", help="Output JSON.")
+    caller = sub.add_parser(
+        "call", help="Inspect or invoke one tool on a trusted server.", allow_abbrev=False
+    )
+    caller.add_argument("--client", required=True, help="Client ID or file.")
+    caller.add_argument("--server", required=True)
+    caller.add_argument("--tool", required=True)
+    payload = caller.add_mutually_exclusive_group()
+    payload.add_argument("--args", help="JSON object of tool arguments (default {}).")
+    payload.add_argument("--args-file", type=Path, help="UTF-8 file containing a JSON object.")
+    caller.add_argument(
+        "--timeout", type=float, default=15.0, help="Total timeout in seconds (default 15)."
+    )
+    caller.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Connect and show inputSchema without invoking the tool.",
+    )
+    caller.add_argument("--json", action="store_true")
+    res_cmd = sub.add_parser(
+        "resource",
+        help="List advertised resources or read one resource URI on a trusted server.",
+        allow_abbrev=False,
+    )
+    res_cmd.add_argument("--client", required=True, help="Client ID or file.")
+    res_cmd.add_argument("--server", required=True)
+    res_cmd.add_argument("--uri", help="Resource URI to read. Omit to list resources.")
+    res_cmd.add_argument(
+        "--timeout", type=float, default=15.0, help="Total timeout in seconds (default 15)."
+    )
+    res_cmd.add_argument("--json", action="store_true")
+    prompt_cmd = sub.add_parser(
+        "prompt",
+        help="List advertised prompts or render one prompt on a trusted server.",
+        allow_abbrev=False,
+    )
+    prompt_cmd.add_argument("--client", required=True, help="Client ID or file.")
+    prompt_cmd.add_argument("--server", required=True)
+    prompt_cmd.add_argument("--name", help="Prompt name to fetch. Omit to list prompts.")
+    prompt_payload = prompt_cmd.add_mutually_exclusive_group()
+    prompt_payload.add_argument(
+        "--args", help="JSON object of string prompt arguments (default {})."
+    )
+    prompt_payload.add_argument(
+        "--args-file", type=Path, help="UTF-8 file containing a JSON object of prompt arguments."
+    )
+    prompt_cmd.add_argument(
+        "--timeout", type=float, default=15.0, help="Total timeout in seconds (default 15)."
+    )
+    prompt_cmd.add_argument("--json", action="store_true")
+    auth_cmd = sub.add_parser(
+        "auth",
+        help="Discover OAuth 2.1 metadata or test PKCE loopback login for remote MCP servers.",
+        allow_abbrev=False,
+    )
+    auth_sub = auth_cmd.add_subparsers(dest="auth_action", required=True)
+    for act, desc in (
+        ("discover", "Discover RFC 9728/8414 OAuth 2.1 metadata for a remote MCP server."),
+        ("login", "Run interactive OAuth 2.1 PKCE login in memory without writing tokens to disk."),
+    ):
+        p_auth = auth_sub.add_parser(act, help=desc, allow_abbrev=False)
+        p_auth.add_argument("--url", help="Remote HTTPS MCP endpoint URL.")
+        p_auth.add_argument("--client", help="Client ID or config file containing --server.")
+        p_auth.add_argument("--server", help="Configured server name (with --client).")
+        p_auth.add_argument(
+            "--timeout",
+            type=float,
+            default=120.0 if act == "login" else 15.0,
+            help="Timeout in seconds.",
+        )
+        if act == "login":
+            p_auth.add_argument("--client-id", help="Pre-registered OAuth client_id (skips DCR).")
+            p_auth.add_argument("--scope", action="append", help="Requested OAuth scope (repeatable).")
+            p_auth.add_argument(
+                "--probe",
+                action="store_true",
+                help="Verify the fresh in-memory token with an authenticated MCP probe.",
+            )
+        p_auth.add_argument("--json", action="store_true")
+    for command in (add, load, register, *lifecycle):
         command.add_argument("--to", dest="target", required=True, help="Client ID or file.")
         command.add_argument("--dry-run", action="store_true", help="Validate without writing.")
-        command.add_argument(
-            "--overwrite", action="store_true", help="Replace existing entries."
-        )
+        if command not in lifecycle:
+            command.add_argument(
+                "--overwrite", action="store_true", help="Replace existing entries."
+            )
         command.add_argument("--no-backup", action="store_true", help="Skip the target backup.")
         command.add_argument("--json", action="store_true")
 
@@ -179,6 +366,26 @@ def build_parser(extra_clients=()) -> argparse.ArgumentParser:
             "--strict",
             action="store_true",
             help="Exit with code 1 when warnings are present.",
+        )
+        p_check.add_argument(
+            "--explain",
+            action="store_true",
+            help="Show 8-stage failure localization, concrete evidence, and probe coverage.",
+        )
+        p_check.add_argument(
+            "--why-tool",
+            metavar="NAME",
+            help="Explain why exact tool NAME is or is not visible for each matching server.",
+        )
+        p_check.add_argument(
+            "--require-tool",
+            metavar="NAME",
+            help="CI assertion: require one probed target to return NAME uniquely without config exclusion.",
+        )
+        p_check.add_argument(
+            "--require-probes",
+            action="store_true",
+            help="Fail CI with exit code 1 if zero probes execute or any enabled target is skipped.",
         )
         p_check.add_argument(
             "--report",

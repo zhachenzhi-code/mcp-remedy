@@ -10,6 +10,7 @@ from pathlib import Path, PureWindowsPath
 from . import rules
 from .endpoints import origin
 from .models import ClientConfig, DiagnosticIssue, ServerSpec
+from .resolver import ResolvedLaunch, resolve_server_launch
 
 _ENV = re.compile(
     r"(?<!\$)\$\{(?:env:)?([A-Za-z_][A-Za-z_0-9]*)\}|(?<!\$)\{env:([A-Za-z_][A-Za-z_0-9]*)\}"
@@ -146,43 +147,15 @@ def _remote(spec: ServerSpec) -> tuple[str, bool] | None:
     return None
 
 
-def _missing_env(spec: ServerSpec) -> list[str]:
-    names = set()
-    for value in [
-        spec.command or "",
-        spec.url or "",
-        spec.cwd or "",
-        *spec.args,
-        *spec.env.values(),
-        *spec.headers.values(),
-    ]:
-        for match in _ENV.finditer(value):
-            name = match[1] or match[2]
-            if name not in (
-                "workspaceFolder",
-                "workspaceRoot",
-                "userHome",
-                "file",
-                "pathSeparator",
-                "cwd",
-            ):
-                names.add(name)
-    forwarded = spec.raw.get("env_vars")
-    if isinstance(forwarded, list):
-        names.update(v for v in forwarded if isinstance(v, str))
-    refs = spec.raw.get("env_http_headers")
-    if isinstance(refs, dict):
-        names.update(v for v in refs.values() if isinstance(v, str))
-    ref = spec.raw.get("bearer_token_env_var")
-    if isinstance(ref, str):
-        names.add(ref)
-    return sorted(
-        n for n in names if re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", n) and not os.environ.get(n)
-    )
-
-
-def inspect_launch(cfg: ClientConfig, spec: ServerSpec) -> list[DiagnosticIssue]:
+def inspect_launch(
+    cfg: ClientConfig,
+    spec: ServerSpec,
+    *,
+    ignored_env: tuple[str, ...] = (),
+    resolved: ResolvedLaunch | None = None,
+) -> list[DiagnosticIssue]:
     findings = []
+    res = resolved or resolve_server_launch(cfg, spec, ignored_env=ignored_env)
 
     def add(
         rule: rules.Rule, message: str, *, info: bool = False, fixable: bool | None = None
@@ -221,10 +194,20 @@ def inspect_launch(cfg: ClientConfig, spec: ServerSpec) -> list[DiagnosticIssue]
         if finding:
             message, info = finding
             add(rules.SEC006, message, info=info)
-    missing = _missing_env(spec)
+    missing = res.missing_env_names()
     if missing:
         add(
             rules.SEC007,
             "Environment references unavailable in this process: " + ", ".join(missing),
+        )
+    seen_undeclared: set[tuple[str, str]] = set()
+    for ref in res.undeclared_inputs():
+        pair = (ref.field, ref.var_name)
+        if pair in seen_undeclared:
+            continue
+        seen_undeclared.add(pair)
+        add(
+            rules.MCP013,
+            f"Field '{ref.field}' references undeclared VS Code input '${{input:{ref.var_name}}}'.",
         )
     return findings

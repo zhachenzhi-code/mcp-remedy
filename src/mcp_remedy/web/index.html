@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MCP Remedy — Local Control Plane</title>
+  <link rel="stylesheet" href="/static/styles/tokens.css">
+  <link rel="stylesheet" href="/static/styles/layout.css">
+  <link rel="stylesheet" href="/static/styles/components.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <div class="brand-title">MCP Remedy <span id="version-badge" class="pill mono"></span></div>
+          <div id="mode-badges" class="mode-badges"></div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="updated-at" class="muted mono small"></span>
+        <button id="btn-probe" class="btn" hidden></button>
+        <button id="btn-refresh" class="btn"></button>
+        <button id="btn-lang" class="btn ghost" title="Switch language"></button>
+        <button id="btn-theme" class="btn ghost" title="Toggle theme"></button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <div id="demo-banner" class="banner" hidden></div>
+
+    <section id="kpi-strip" class="kpi-strip" aria-label="Summary"></section>
+
+    <nav class="tabbar" role="tablist">
+      <button class="tab active" data-tab="matrix" role="tab" aria-selected="true"></button>
+      <button class="tab" data-tab="inspector" role="tab" aria-selected="false"></button>
+      <button class="tab" data-tab="diagnostics" role="tab" aria-selected="false"></button>
+    </nav>
+
+    <main id="workspace" class="workspace"></main>
+  </div>
+
+  <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
+
+  <script type="module" nonce="__NONCE__" src="/static/js/app.js"></script>
+</body>
+</html>

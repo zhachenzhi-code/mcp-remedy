@@ -115,6 +115,15 @@
               "type": "null"
             }
           ]
+        },
+        "candidate_clients": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "host_trust_required": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -378,6 +387,10 @@
         },
         "scope": {
           "type": "string"
+        },
+        "non_json_stdout_count": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -609,6 +622,18 @@
               "type": "null"
             }
           ]
+        },
+        "diagnoses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnosis"
+          }
+        },
+        "probe_coverage": {
+          "$ref": "#/$defs/probeCoverage"
+        },
+        "tool_assertion": {
+          "$ref": "#/$defs/toolAssertion"
         }
       },
       "required": [
@@ -667,6 +692,15 @@
             "warnings"
           ],
           "additionalProperties": true
+        },
+        "diagnoses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnosis"
+          }
+        },
+        "probe_coverage": {
+          "$ref": "#/$defs/probeCoverage"
         }
       },
       "required": [
@@ -674,6 +708,624 @@
         "issues",
         "probes",
         "audit",
+        "summary"
+      ],
+      "additionalProperties": true
+    },
+    "stage": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "enum": [
+            "discovery",
+            "parse",
+            "input_resolution",
+            "executable_lookup",
+            "launch_or_connect",
+            "auth",
+            "negotiation",
+            "inventory"
+          ]
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "not_applicable",
+            "unknown"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "status",
+        "detail"
+      ],
+      "additionalProperties": true
+    },
+    "diagnosis": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "type": "string"
+        },
+        "client_name": {
+          "type": "string"
+        },
+        "config_path": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "server_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transport": {
+          "type": "string"
+        },
+        "candidate_clients": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "type": "string"
+        },
+        "first_failure_stage": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason_code": {
+          "type": "string"
+        },
+        "execution_eligibility": {
+          "type": "string"
+        },
+        "host_trust_required": {
+          "type": "boolean"
+        },
+        "deep_checks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "not_run",
+                  "not_applicable",
+                  "unknown"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "detail"
+            ]
+          }
+        },
+        "impact": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "field",
+              "detail"
+            ]
+          }
+        },
+        "cross_client_contrast": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "next_step": {
+          "type": "string"
+        },
+        "unverified": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/stage"
+          }
+        },
+        "tool_visibility": {
+          "$ref": "#/$defs/toolVisibility"
+        },
+        "tool_query": {
+          "$ref": "#/$defs/toolQuery"
+        }
+      },
+      "required": [
+        "client_id",
+        "client_name",
+        "scope",
+        "server_name",
+        "transport",
+        "status",
+        "first_failure_stage",
+        "reason_code",
+        "impact",
+        "evidence",
+        "cross_client_contrast",
+        "next_step",
+        "unverified",
+        "stages"
+      ],
+      "additionalProperties": true
+    },
+    "toolVisibility": {
+      "type": "object",
+      "properties": {
+        "inventory_state": {
+          "enum": [
+            "not_probed",
+            "not_applicable",
+            "complete_empty",
+            "complete",
+            "complete_with_duplicates",
+            "pagination_interrupted",
+            "timeout",
+            "auth_denied",
+            "failed"
+          ]
+        },
+        "inventory_complete": {
+          "type": "boolean"
+        },
+        "tools_capability_declared": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tools_list_requested": {
+          "type": "boolean"
+        },
+        "observed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw_tool_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "duplicate_tool_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "filter_support": {
+          "type": "string"
+        },
+        "filter_state": {
+          "enum": [
+            "no_filter",
+            "configured",
+            "unsupported_client",
+            "invalid_filter",
+            "unknown"
+          ]
+        },
+        "filter_reason_code": {
+          "type": "string"
+        },
+        "filter_rationale": {
+          "type": "string"
+        },
+        "configured_filters": {
+          "type": "object"
+        },
+        "duplicate_filter_entries": {
+          "type": "object"
+        },
+        "invalid_filter_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "estimated_kept_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimated_excluded_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimated_kept_tools": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "estimated_excluded_tools": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "configured_not_returned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "host_visibility": {
+          "const": "unknown"
+        },
+        "host_visibility_note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "inventory_state",
+        "inventory_complete",
+        "raw_tool_count",
+        "filter_state",
+        "estimated_kept_count",
+        "host_visibility"
+      ],
+      "additionalProperties": true
+    },
+    "toolQuery": {
+      "type": "object",
+      "properties": {
+        "tool_name": {
+          "type": "string"
+        },
+        "server_observation": {
+          "type": "object",
+          "properties": {
+            "inventory_state": {
+              "type": "string"
+            },
+            "inventory_complete": {
+              "type": "boolean"
+            },
+            "observed_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "server_returned": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "occurrence_count": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "duplicate_in_server": {
+              "type": "boolean"
+            },
+            "raw_tool_count": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "inventory_state",
+            "inventory_complete",
+            "server_returned",
+            "duplicate_in_server"
+          ],
+          "additionalProperties": true
+        },
+        "config_filter": {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "enum": [
+                "allowed",
+                "excluded",
+                "no_filter",
+                "unsupported_client",
+                "invalid_filter",
+                "unknown"
+              ]
+            },
+            "matched_field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "matched_entry": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "case_hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "estimated_kept_count": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "decision",
+            "matched_field",
+            "reason",
+            "detail"
+          ],
+          "additionalProperties": true
+        },
+        "host_visibility": {
+          "const": "unknown"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "next_step": {
+          "type": "string"
+        },
+        "unverified": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "tool_name",
+        "server_observation",
+        "config_filter",
+        "host_visibility",
+        "verdict",
+        "summary",
+        "next_step",
+        "unverified"
+      ],
+      "additionalProperties": true
+    },
+    "toolAssertion": {
+      "type": "object",
+      "properties": {
+        "tool_name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "reason_code": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "client_name": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "inventory_state": {
+          "type": "string"
+        },
+        "inventory_complete": {
+          "type": "boolean"
+        },
+        "server_returned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "duplicate_in_server": {
+          "type": "boolean"
+        },
+        "filter_decision": {
+          "type": "string"
+        },
+        "matched_field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host_visibility": {
+          "const": "unknown"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_name",
+        "passed",
+        "reason_code",
+        "client_id",
+        "server_name",
+        "inventory_state",
+        "inventory_complete",
+        "filter_decision",
+        "host_visibility",
+        "detail"
+      ],
+      "additionalProperties": true
+    },
+    "probeCoverage": {
+      "type": "object",
+      "properties": {
+        "requested": {
+          "type": "boolean"
+        },
+        "selected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "executed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_requested": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skip_reasons": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "requested",
+        "selected",
+        "executed",
+        "passed",
+        "failed",
+        "skipped",
+        "skip_reasons"
+      ],
+      "additionalProperties": true
+    },
+    "explain": {
+      "type": "object",
+      "properties": {
+        "configs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/config"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        },
+        "diagnoses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnosis"
+          }
+        },
+        "probe_coverage": {
+          "$ref": "#/$defs/probeCoverage"
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "errors": {
+              "type": "integer"
+            },
+            "warnings": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "errors",
+            "warnings"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "configs",
+        "issues",
+        "diagnoses",
+        "probe_coverage",
         "summary"
       ],
       "additionalProperties": true
@@ -981,7 +1633,14 @@
           }
         },
         "command": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "args": {
           "type": "array",
@@ -1365,6 +2024,683 @@
     },
     "doctor": {
       "$ref": "#/$defs/check"
+    },
+    "lifecycle": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "enable",
+            "disable",
+            "remove"
+          ]
+        },
+        "server": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/server"
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/server"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backup": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "server",
+        "changed",
+        "dry_run",
+        "target",
+        "before",
+        "after",
+        "backup"
+      ]
+    },
+    "enable": {
+      "$ref": "#/$defs/lifecycle"
+    },
+    "disable": {
+      "$ref": "#/$defs/lifecycle"
+    },
+    "remove": {
+      "$ref": "#/$defs/lifecycle"
+    },
+    "fieldDiff": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "change": {
+          "enum": [
+            "added",
+            "removed",
+            "modified",
+            "unchanged"
+          ]
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "change",
+        "redacted",
+        "note"
+      ],
+      "additionalProperties": true
+    },
+    "changeSummary": {
+      "type": "object",
+      "properties": {
+        "changed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reconnect_recommended": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "changed_count",
+        "added",
+        "modified",
+        "removed",
+        "unchanged",
+        "reconnect_recommended"
+      ],
+      "additionalProperties": true
+    },
+    "edit": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "edit"
+        },
+        "server": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/server"
+        },
+        "after": {
+          "$ref": "#/$defs/server"
+        },
+        "updated_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "field_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fieldDiff"
+          }
+        },
+        "change_summary": {
+          "$ref": "#/$defs/changeSummary"
+        },
+        "backup": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "server",
+        "changed",
+        "dry_run",
+        "target",
+        "before",
+        "after",
+        "updated_fields",
+        "backup"
+      ]
+    },
+    "planEdit": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "edit"
+        },
+        "server": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dry_run": {
+          "const": true
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "before": {
+          "$ref": "#/$defs/server"
+        },
+        "after": {
+          "$ref": "#/$defs/server"
+        },
+        "updated_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "field_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fieldDiff"
+          }
+        },
+        "change_summary": {
+          "$ref": "#/$defs/changeSummary"
+        },
+        "cli_command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "server",
+        "target",
+        "revision",
+        "dry_run",
+        "changed",
+        "before",
+        "after",
+        "updated_fields",
+        "cli_command"
+      ],
+      "additionalProperties": true
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "array"
+        },
+        "contents": {
+          "type": "array"
+        },
+        "latency_ms": {
+          "type": "number"
+        },
+        "isError": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        }
+      },
+      "required": [
+        "server",
+        "isError",
+        "exit_code"
+      ],
+      "additionalProperties": true
+    },
+    "prompt": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "prompts": {
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "array"
+        },
+        "suggestions": {
+          "type": "array"
+        },
+        "latency_ms": {
+          "type": "number"
+        },
+        "isError": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        }
+      },
+      "required": [
+        "server",
+        "isError",
+        "exit_code"
+      ],
+      "additionalProperties": true
+    },
+    "clientProfile": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "type": "string"
+        },
+        "client_name": {
+          "type": "string"
+        },
+        "config_format": {
+          "type": "string"
+        },
+        "toggle": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "entry_flag",
+                "exclude_list",
+                "unsupported"
+              ]
+            },
+            "evidence": {
+              "type": "string"
+            },
+            "flag": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "evidence"
+          ],
+          "additionalProperties": true
+        },
+        "env_style": {
+          "type": "string"
+        },
+        "env_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placeholders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "injected_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool_filters": {
+          "type": "object",
+          "properties": {
+            "supported": {
+              "type": "boolean"
+            },
+            "evidence": {
+              "type": "string"
+            },
+            "allow_field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deny_field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deny_precedence": {
+              "type": "boolean"
+            },
+            "allow_param_prefix": {
+              "type": "boolean"
+            },
+            "empty_allow_blocks_all": {
+              "type": "boolean"
+            },
+            "notes": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "supported",
+            "evidence"
+          ],
+          "additionalProperties": true
+        },
+        "docs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client_id",
+        "client_name",
+        "config_format",
+        "toggle",
+        "env_style",
+        "env_reference",
+        "placeholders",
+        "injected_env",
+        "docs"
+      ],
+      "additionalProperties": true
+    },
+    "clients": {
+      "type": "object",
+      "oneOf": [
+        {
+          "properties": {
+            "clients": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/clientProfile"
+              }
+            }
+          },
+          "required": [
+            "clients"
+          ]
+        },
+        {
+          "properties": {
+            "client": {
+              "$ref": "#/$defs/clientProfile"
+            }
+          },
+          "required": [
+            "client"
+          ]
+        }
+      ]
+    },
+    "schemaSnapshot": {
+      "type": "object",
+      "properties": {
+        "client_id": {
+          "type": "string"
+        },
+        "client_name": {
+          "type": "string"
+        },
+        "config_format": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "object"
+        },
+        "server_count": {
+          "type": "integer"
+        },
+        "detected_server_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unknown_server_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "structure": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "parse_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client_id",
+        "client_name",
+        "config_format",
+        "scope",
+        "filename",
+        "profile",
+        "server_count",
+        "detected_server_fields",
+        "unknown_server_fields",
+        "structure",
+        "parse_error"
+      ],
+      "additionalProperties": true
+    },
+    "snapshot-schema": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "output": {
+          "type": "string"
+        },
+        "snapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schemaSnapshot"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "snapshots"
+      ],
+      "additionalProperties": true
+    },
+    "call": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "latency_ms": {
+          "type": "number"
+        },
+        "isError": {
+          "type": "boolean"
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "content": {
+          "type": "array"
+        },
+        "structuredContent": {
+          "type": "object"
+        },
+        "inputSchema": {
+          "type": "object"
+        },
+        "error": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "suggestions": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "server",
+        "tool",
+        "dry_run",
+        "latency_ms",
+        "isError",
+        "exit_code"
+      ]
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "discover",
+            "login"
+          ]
+        },
+        "resource": {
+          "type": "string"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "authorization_endpoint": {
+          "type": "string"
+        },
+        "token_endpoint": {
+          "type": "string"
+        },
+        "registration_endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scopes_supported": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "authenticated": {
+          "type": "boolean"
+        },
+        "stored_in_memory_only": {
+          "type": "boolean"
+        },
+        "token": {
+          "type": "object"
+        },
+        "probe": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": true
     }
   },
   "anyOf": [
@@ -1421,6 +2757,36 @@
     },
     {
       "$ref": "#/$defs/mcpAudit"
+    },
+    {
+      "$ref": "#/$defs/lifecycle"
+    },
+    {
+      "$ref": "#/$defs/edit"
+    },
+    {
+      "$ref": "#/$defs/planEdit"
+    },
+    {
+      "$ref": "#/$defs/resource"
+    },
+    {
+      "$ref": "#/$defs/prompt"
+    },
+    {
+      "$ref": "#/$defs/clients"
+    },
+    {
+      "$ref": "#/$defs/snapshot-schema"
+    },
+    {
+      "$ref": "#/$defs/call"
+    },
+    {
+      "$ref": "#/$defs/auth"
+    },
+    {
+      "$ref": "#/$defs/explain"
     }
   ]
 }

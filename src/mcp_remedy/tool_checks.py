@@ -153,6 +153,39 @@ def lint_tool(item: dict[str, Any]) -> tuple[str, ...]:
 def probe_issues(probes: list[HandshakeResult]) -> list[DiagnosticIssue]:
     findings = []
     for probe in probes:
+        if probe.ok and probe.non_json_stdout_count > 0:
+            count = probe.non_json_stdout_count
+            noun = "line" if count == 1 else "lines"
+            findings.append(
+                rules.PROTO005.issue(
+                    message=(
+                        f"Non-JSON stdout output detected during stdio handshake "
+                        f"({count} {noun} skipped). Strict MCP clients may fail to connect."
+                    ),
+                    client_id=probe.client_id,
+                    path=probe.config_path or ".",
+                    server_name=probe.server_name,
+                    suggestion=rules.PROTO005.remediation,
+                )
+            )
+        if probe.protocol_compat_warnings:
+            parts = [
+                f"{method} missing/invalid {', '.join(fields)}"
+                for method, fields in sorted(probe.protocol_compat_warnings.items())
+            ]
+            findings.append(
+                rules.PROTO006.issue(
+                    message=(
+                        "MCP 2026-07-28 response compatibility warning: "
+                        + "; ".join(parts)
+                        + ". Strict 2026-07-28 clients may reject these responses."
+                    ),
+                    client_id=probe.client_id,
+                    path=probe.config_path or ".",
+                    server_name=probe.server_name,
+                    suggestion=rules.PROTO006.remediation,
+                )
+            )
         for tool in probe.tools:
             for code in tool.findings:
                 rule = rules.get_rule(code)

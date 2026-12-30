@@ -74,6 +74,70 @@ def _discover(url: str, metadata: str | None, opener, deadline: float) -> str:
     return " OAuth resource metadata could not be verified."
 
 
+def classify_auth_failure(
+    status: int,
+    challenges: list[str],
+    *,
+    supplied: bool,
+    static_header: bool = False,
+    refresh_failed: bool = False,
+) -> tuple[str, str]:
+    """Classify an observed auth failure without assuming token expiry on unknown 403s."""
+    text = ",".join(challenges)[:16384]
+    bearer = bool(re.search(r"(?:^|,)\s*Bearer(?:\s|,|$)", text, re.IGNORECASE))
+    params = {m[1].lower(): m[2] or m[3] for m in _PARAM.finditer(text)}
+    prefix = f"HTTP {status}: "
+    if refresh_failed:
+        return (
+            "refresh_failed",
+            prefix
+            + "OAuth token refresh was rejected. Run interactive login again; existing credentials were not deleted.",
+        )
+    if params.get("error") == "insufficient_scope":
+        return (
+            "insufficient_scope",
+            prefix + "Token has insufficient scope. Review the required permissions.",
+        )
+    if params.get("error") == "invalid_token":
+        if static_header:
+            return (
+                "static_header_rejected",
+                prefix
+                + "Configured static Authorization header was rejected. Verify the static key/token rather than initiating OAuth.",
+            )
+        return (
+            "invalid_token",
+            prefix + "Bearer token rejected. Check its expiry, audience and configured header.",
+        )
+    if status == 403:
+        return (
+            "forbidden_unknown",
+            prefix
+            + "Access denied. Check permissions and endpoint policy (HTTP 403 alone does not prove token expiration).",
+        )
+    if supplied:
+        if static_header:
+            return (
+                "static_header_rejected",
+                prefix
+                + "Configured static credentials were rejected. Check the static header value or secret reference.",
+            )
+        return (
+            "credentials_rejected",
+            prefix
+            + "Authentication failed with configured credentials. Check the header or refresh the token.",
+        )
+    if bearer:
+        return (
+            "bearer_required",
+            prefix + "Bearer credentials required. Check client OAuth sign-in or token configuration.",
+        )
+    return (
+        "auth_required",
+        prefix + "Authentication required. Check the endpoint's supported credentials.",
+    )
+
+
 def explain_auth(
     status: int,
     challenges: list[str],
@@ -83,27 +147,14 @@ def explain_auth(
     opener,
     deadline: float,
     deep: bool,
+    static_header: bool = False,
 ) -> str:
     text = ",".join(challenges)[:16384]
     bearer = bool(re.search(r"(?:^|,)\s*Bearer(?:\s|,|$)", text, re.IGNORECASE))
     params = {m[1].lower(): m[2] or m[3] for m in _PARAM.finditer(text)}
-    prefix = f"HTTP {status}: "
-    if params.get("error") == "insufficient_scope":
-        return prefix + "Token has insufficient scope. Review the required permissions."
-    if params.get("error") == "invalid_token":
-        return (
-            prefix + "Bearer token rejected. Check its expiry, audience and configured header."
-        )
-    if status == 403:
-        return prefix + "Access denied. Check permissions and endpoint policy."
-    if supplied:
-        reason = "Authentication failed with configured credentials. Check the header or refresh the token."
-    elif bearer:
-        reason = (
-            "Bearer credentials required. Check client OAuth sign-in or token configuration."
-        )
-    else:
-        reason = "Authentication required. Check the endpoint's supported credentials."
-    if deep and bearer:
-        reason += _discover(url, params.get("resource_metadata"), opener, deadline)
-    return prefix + reason
+    code, message = classify_auth_failure(
+        status, challenges, supplied=supplied, static_header=static_header
+    )
+    if deep and bearer and code not in ("insufficient_scope", "forbidden_unknown", "static_header_rejected"):
+        message += _discover(url, params.get("resource_metadata"), opener, deadline)
+    return message

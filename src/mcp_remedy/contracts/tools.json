@@ -3,10 +3,16 @@
     "audit_tokens": "mcpAudit",
     "check_configs": "mcpCheck",
     "diff_configs": "diff",
+    "explain_configs": "explain",
+    "inspect_client_capabilities": "clients",
     "list_backups": "backups",
     "list_rules": "rules",
+    "plan_edit": "planEdit",
+    "plan_fix": "fix",
+    "plan_sync": "sync",
     "scan_configs": "scan",
-    "server_matrix": "matrix"
+    "server_matrix": "matrix",
+    "snapshot_schema": "snapshot-schema"
   },
   "tools": [
     {
@@ -177,6 +183,11 @@
             "description": "Start live probes, ping, list advertised resources and prompts.",
             "type": "boolean"
           },
+          "explain": {
+            "default": false,
+            "description": "Include 8-stage structured diagnoses and probe coverage stats.",
+            "type": "boolean"
+          },
           "jobs": {
             "default": 1,
             "maximum": 32,
@@ -187,11 +198,21 @@
             "default": false,
             "type": "boolean"
           },
+          "server": {
+            "description": "Optional server name filter.",
+            "minLength": 1,
+            "type": "string"
+          },
           "timeout": {
             "default": 8,
             "exclusiveMinimum": 0,
             "maximum": 86400,
             "type": "number"
+          },
+          "why_tool": {
+            "description": "Explain why exact tool NAME is or is not visible for each matching server.",
+            "minLength": 1,
+            "type": "string"
           },
           "workspace": {
             "description": "Also scan this directory.",
@@ -211,6 +232,98 @@
         "type": "object"
       },
       "name": "check_configs"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Pure static 8-stage diagnosis with concrete field/ID evidence, tool visibility, and cross-client contrast. Never launches processes or contacts networks.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "server": {
+            "description": "Optional server name filter.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "why_tool": {
+            "description": "Optional exact tool name to analyze static config filter visibility.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "explain_configs"
     },
     {
       "annotations": {
@@ -525,6 +638,226 @@
         "type": "object"
       },
       "name": "server_matrix"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "List declarative client profiles including toggle support, env syntax and placeholders.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "inspect_client_capabilities"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Preview a redacted in-place server edit and return a copyable CLI command without writing to disk.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "patch": {
+            "type": "object"
+          },
+          "server": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Global client ID or file path.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "server",
+          "patch"
+        ],
+        "type": "object"
+      },
+      "name": "plan_edit"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Preview safe automatic configuration fixes without writing to disk.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "extract_secrets": {
+            "default": false,
+            "type": "boolean"
+          },
+          "target": {
+            "description": "Global client ID or file path.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      },
+      "name": "plan_fix"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Preview synchronizing servers from source to target without writing to disk.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include_disabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "only": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "overwrite": {
+            "default": false,
+            "type": "boolean"
+          },
+          "source": {
+            "description": "Global client ID or file path.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Global client ID or file path.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
+      "name": "plan_sync"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Export a fully anonymized structural schema snapshot safe for sharing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "workspace_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "workspace_only"
+              ]
+            },
+            "then": {
+              "required": [
+                "workspace"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "workspace"
+              ]
+            },
+            "then": {
+              "properties": {
+                "workspace_only": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "client": {
+            "enum": [
+              "amazon-q",
+              "antigravity",
+              "claude-code",
+              "claude-desktop",
+              "cline",
+              "codex",
+              "continue",
+              "copilot",
+              "cursor",
+              "gemini-cli",
+              "kiro",
+              "opencode",
+              "roo-code",
+              "trae",
+              "vscode",
+              "windsurf",
+              "zed"
+            ],
+            "type": "string"
+          },
+          "workspace": {
+            "description": "Also scan this directory.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "workspace_only": {
+            "description": "Skip globals. Supply a directory, or true with workspace.",
+            "minLength": 1,
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "snapshot_schema"
     }
   ],
   "version": 1

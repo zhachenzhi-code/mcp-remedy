@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import get_args
 from urllib.parse import urlsplit
 
+from .clients import EnvStyle, ProfileOverride
 from .discovery import CLIENT_REGISTRY, ExtraClient, infer_config_format
 from .formats.toml import tomllib
 from .models import ClientConfig, ConfigFormat, DiagnosticIssue, ServerSpec
 from .redaction import scrub
 from .rules import RULES, Rule
 from .storage import validate_file_path
+from .templates import Template, parse_templates_table
 
 _FIELDS = {"command", "args", "transport", "server", "env", "headers", "host", "cwd"}
 _OPERATORS = {"equals", "matches", "not_matches", "contains", "missing", "present"}
 _RESERVED = {"custom", "bundle", "self", "template", "constructor", "prototype"}
+_TOGGLE_VALUES = {"disabled", "enabled", "none"}
+_ENV_STYLES = set(get_args(EnvStyle))
+_PATTERN = re.compile(r"^[A-Za-z0-9_*?-]{1,128}$")
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,9 @@ class Policy:
     clients: tuple[ExtraClient, ...] = ()
     checks: tuple[Check, ...] = ()
     exceptions: tuple[tuple[str, Scope], ...] = ()
+    profile_overrides: dict[str, ProfileOverride] = field(default_factory=dict)
+    ignored_env: tuple[str, ...] = ()
+    templates: dict[str, Template] = field(default_factory=dict)
 
     @property
     def rules(self) -> tuple[Rule, ...]:
@@ -134,6 +142,36 @@ def _array(data, key: str):
     return items
 
 
+def _patterns(data: dict, key: str) -> tuple[str, ...]:
+    items = _array(data, key)
+    out = []
+    for item in items:
+        text = _text(item, key, 128)
+        if not _PATTERN.fullmatch(text):
+            raise ValueError(f"Invalid pattern in {key}: {text!r}.")
+        out.append(text)
+    return tuple(out)
+
+
+def _parse_override(item: dict) -> ProfileOverride | None:
+    toggle = item.get("toggle")
+    if toggle is not None and toggle not in _TOGGLE_VALUES:
+        raise ValueError("toggle must be disabled, enabled, or none.")
+    env_style = item.get("env_style")
+    if env_style is not None and env_style not in _ENV_STYLES:
+        raise ValueError("Unknown env_style value.")
+    injected = _patterns(item, "injected_env")
+    placeholders = _patterns(item, "placeholders")
+    if toggle is None and env_style is None and not injected and not placeholders:
+        return None
+    return ProfileOverride(
+        toggle=toggle,
+        env_style=env_style,
+        injected_env=injected,
+        placeholders=placeholders,
+    )
+
+
 def load_policy(path: Path) -> Policy:
     path = path.expanduser().absolute()
     validate_file_path(path)
@@ -143,9 +181,25 @@ def load_policy(path: Path) -> Policy:
         data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (ValueError, RecursionError, OverflowError):
         raise ValueError("Invalid TOML in team configuration.") from None
-    _keys(data, {"version", "ignore", "clients", "rules", "exceptions"}, "configuration")
+    _keys(
+        data,
+        {
+            "version",
+            "ignore",
+            "ignore_env",
+            "clients",
+            "profiles",
+            "templates",
+            "rules",
+            "exceptions",
+        },
+        "configuration",
+    )
     if type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError("Team configuration requires version = 1.")
+
+    ignored_env = _patterns(data, "ignore_env")
+
     clients = []
     paths = {path.resolve()}
     entries = data.get("clients", {})
@@ -158,7 +212,11 @@ def load_policy(path: Path) -> Policy:
             or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", cid)
         ):
             raise ValueError("Invalid or reserved client ID.")
-        _keys(item, {"name", "path", "format"}, "client")
+        _keys(
+            item,
+            {"name", "path", "format", "toggle", "env_style", "injected_env", "placeholders"},
+            "client",
+        )
         name = _text(item.get("name", cid), "client name", 80)
         if any(c in name for c in "<>&|" + chr(96)):
             raise ValueError("Use a plain-text client name.")
@@ -172,7 +230,23 @@ def load_policy(path: Path) -> Policy:
         fmt = item.get("format", infer_config_format(target))
         if fmt not in get_args(ConfigFormat):
             raise ValueError("Unknown client format. Choose an existing client adapter.")
-        clients.append(ExtraClient(cid, name, fmt, target))
+        override = _parse_override(item)
+        clients.append(ExtraClient(cid, name, fmt, target, profile_override=override))
+
+    profile_overrides: dict[str, ProfileOverride] = {}
+    profiles_raw = data.get("profiles", {})
+    if not isinstance(profiles_raw, dict) or len(profiles_raw) > 64:
+        raise ValueError("Expected up to 64 profile overrides.")
+    for cid, item in profiles_raw.items():
+        if cid not in CLIENT_REGISTRY:
+            raise ValueError(f"Profile override must target a built-in client ID: {cid!r}.")
+        _keys(item, {"toggle", "env_style", "injected_env", "placeholders"}, "profile")
+        override = _parse_override(item)
+        if override is not None:
+            profile_overrides[cid] = override
+
+    templates = parse_templates_table(data.get("templates"))
+
     known_clients = set(CLIENT_REGISTRY) | set(entries) | {"custom"}
 
     def scope(row):
@@ -205,9 +279,9 @@ def load_policy(path: Path) -> Policy:
         if not re.fullmatch("[A-Z][A-Z_]{1,23}[0-9]{3,5}", code) or code in codes:
             raise ValueError("Expected a unique custom rule code such as TEAM001.")
         codes.add(code)
-        field = _text(item.get("field"), "field")
+        field_name = _text(item.get("field"), "field")
         op = _text(item.get("operator"), "operator")
-        if field not in _FIELDS or op not in _OPERATORS:
+        if field_name not in _FIELDS or op not in _OPERATORS:
             raise ValueError("Unknown rule field or operator.")
         value = _text(item["value"], "value") if "value" in item else ""
         if not value and op not in ("present", "missing"):
@@ -229,9 +303,11 @@ def load_policy(path: Path) -> Policy:
                     1024,
                 )
             ),
-            scrub(_text(item.get("example", f"Review the {field} field."), "example", 1024)),
+            scrub(
+                _text(item.get("example", f"Review the {field_name} field."), "example", 1024)
+            ),
         )
-        checks.append(Check(rule, scope(item), field, op, value))
+        checks.append(Check(rule, scope(item), field_name, op, value))
     exceptions = []
     rows = [{"code": v} for v in _array(data, "ignore")] + _array(data, "exceptions")
     for row in rows:
@@ -242,4 +318,11 @@ def load_policy(path: Path) -> Policy:
         if "reason" in row:
             _text(row["reason"], "reason", 1024)
         exceptions.append((code, scope(row)))
-    return Policy(tuple(clients), tuple(checks), tuple(exceptions))
+    return Policy(
+        tuple(clients),
+        tuple(checks),
+        tuple(exceptions),
+        profile_overrides,
+        ignored_env,
+        templates,
+    )

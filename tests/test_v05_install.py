@@ -106,7 +106,9 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(result.ok, (result.error, result.stderr))
         self.assertIn("list_rules", result.tool_names)
         self.assertIsNotNone(result.ping_ms)
-        self.assertEqual(result.tool_count, 7)
+        from mcp_remedy.mcp_server import TOOLS
+
+        self.assertEqual(result.tool_count, len(TOOLS))
         self.assertFalse([tool.findings for tool in result.tools if tool.findings])
 
     def test_unrecognized_target_cannot_create_an_arbitrary_file(self):

@@ -29,5 +29,12 @@ def _error(args: argparse.Namespace, message: str, status: int = 2) -> int:
     return status
 
 
-def _json(data: Any, configs: list[ClientConfig] | None = None, **kwargs: Any) -> str:
-    return json.dumps(scrub(data, protected_values(configs or [])), **kwargs)
+def _json(
+    data: Any,
+    configs: list[ClientConfig] | None = None,
+    *,
+    extra: tuple[str, ...] = (),
+    **kwargs: Any,
+) -> str:
+    secrets = (*protected_values(configs or []), *extra)
+    return json.dumps(scrub(data, secrets), **kwargs)

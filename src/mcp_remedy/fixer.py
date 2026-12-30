@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 
 from . import rules
+from .clients import profile_for
 from .diagnostics import (
     _is_cmd_wrapped,
     _looks_like_plaintext_secret,
@@ -22,7 +23,7 @@ from .diagnostics import (
 )
 from .field_fixes import clean_fields, env_reference, forward_codex, unquoted_executable
 from .models import ClientConfig, FixAction, ServerSpec
-from .parsers import load_client_config, save_servers_to_config
+from .mutations import FixServer, mutate_config
 from .pins import Pins, apply_pin
 from .redaction import MASK
 
@@ -64,13 +65,13 @@ def plan_fixes(
             )
 
         if extract_secrets and spec.transport == "stdio":
+            profile = profile_for(cfg)
             for key, value in list(spec.env.items()):
                 if not _looks_like_plaintext_secret(key, value):
                     continue
                 ref = env_reference(cfg, key)
-                if cfg.config_format == "toml_codex":
+                if profile.env_style == "codex_forward":
                     forward_codex(spec, key)
-                    ref = "env_vars: " + key
                 else:
                     spec.env[key] = ref
                 actions.append(
@@ -228,16 +229,12 @@ def apply_fixes(
     if not actions:
         return actions, None
 
-    backup_path = save_servers_to_config(
-        cfg.path,
-        cfg.config_format,
-        updated,
-        backup=backup,
-        dry_run=dry_run,
-        revision=cfg.revision,
-        changes={a.server_name for a in actions},
-        fixing=True,
-    )
-    if not dry_run:
-        load_client_config(cfg)
-    return actions, backup_path
+    by_server: dict[str, list[FixAction]] = {}
+    for action in actions:
+        by_server.setdefault(action.server_name, []).append(action)
+    ops = [
+        FixServer(name, updated[name], tuple(server_actions))
+        for name, server_actions in by_server.items()
+    ]
+    result = mutate_config(cfg, ops, dry_run=dry_run, backup=backup)
+    return actions, result.backup

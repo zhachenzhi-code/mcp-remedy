@@ -111,7 +111,7 @@ class SecurityTests(unittest.TestCase):
             )
 
     def test_missing_variables_with_mixed_references(self):
-        cfg = ClientConfig("cursor", "test", Path("example"), "json_mcp_servers")
+        cfg = ClientConfig("custom", "test", Path("example"), "json_mcp_servers")
         spec = ServerSpec(
             "x",
             "stdio",
@@ -131,7 +131,7 @@ class SecurityTests(unittest.TestCase):
             self.assertFalse(self.codes(spec))
 
     def test_static_sarif_and_rule_catalog(self):
-        self.assertEqual(len(RULES), 30)
+        self.assertEqual(len(RULES), 35)
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.json"
             report = Path(tmp) / "report.sarif"

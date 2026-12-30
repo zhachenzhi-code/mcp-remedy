@@ -1,4 +1,8 @@
-"""Line-delimited MCP stdio server. Stdout is reserved for JSON-RPC responses."""
+"""Line-delimited MCP stdio server backed by RemedyService.
+
+Stdout is reserved strictly for JSON-RPC responses. Default tools are read-only or
+plan-only previews; write execution requires explicit --allow-writes opt-in.
+"""
 
 from __future__ import annotations
 
@@ -9,21 +13,21 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .backup import list_backups
-from .counting import select_counter
-from .diagnostics import diagnose_configs
-from .discovery import CLIENT_REGISTRY, discover_configs, resolve_endpoint
-from .handshake import probe_configs
+from .discovery import CLIENT_REGISTRY
 from .jsonc import strict_loads
-from .matrix import server_matrix
-from .models import ClientConfig
 from .policy import DEFAULT, Policy
-from .protocol import MAX_MESSAGE, MCP_PROTOCOL_VERSION, SUPPORTED
-from .redaction import protected_values, scrub, tool_error_message
-from .rules import list_rules
-from .sync import compare_configs
-from .tokens import audit_probes
-from .tool_checks import probe_issues
+from .protocol import (
+    LEGACY_PROTOCOL_VERSION,
+    MAX_MESSAGE,
+    MCP_PROTOCOL_VERSION,
+    META_PROTOCOL_VERSION,
+    META_SERVER_INFO,
+    STATELESS_VERSIONS,
+    SUPPORTED,
+    VERSION_ORDER,
+)
+from .redaction import tool_error_message
+from .service import RemedyService
 
 _SELECTION = {
     "client": {"type": "string", "enum": sorted(CLIENT_REGISTRY)},
@@ -39,10 +43,17 @@ _LIVE = {
     "jobs": {"type": "integer", "minimum": 1, "maximum": 32, "default": 1},
 }
 _ENDPOINT = {"type": "string", "minLength": 1, "description": "Global client ID or file path."}
+_STRING_LIST = {"type": "array", "items": {"type": "string"}}
 
 
-def _tool(name: str, description: str, properties: dict, *required: str) -> dict:
-    schema = {
+def _tool(
+    name: str,
+    description: str,
+    properties: dict,
+    *required: str,
+    read_only: bool | None = None,
+) -> dict:
+    schema: dict[str, Any] = {
         "type": "object",
         "properties": properties,
         "required": list(required),
@@ -62,16 +73,20 @@ def _tool(name: str, description: str, properties: dict, *required: str) -> dict
                 "then": {"properties": {"workspace_only": {"type": "boolean"}}},
             },
         ]
+    is_ro = (
+        read_only
+        if read_only is not None
+        else name not in ("check_configs", "audit_tokens", "apply_edit")
+    )
     return {
         "name": name,
         "description": description,
         "inputSchema": schema,
-        # The live operations can execute programs outside our control.
-        "annotations": {"readOnlyHint": name not in ("check_configs", "audit_tokens")},
+        "annotations": {"readOnlyHint": is_ro},
     }
 
 
-TOOLS = {
+TOOLS: dict[str, dict[str, Any]] = {
     tool["name"]: tool
     for tool in (
         _tool(
@@ -92,8 +107,42 @@ TOOLS = {
                     "default": False,
                     "description": "Start live probes, ping, list advertised resources and prompts.",
                 },
+                "explain": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include 8-stage structured diagnoses and probe coverage stats.",
+                },
                 "probe": {"type": "boolean", "default": False},
+                "server": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional server name filter.",
+                },
+                "why_tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Explain why exact tool NAME is or is not visible for each matching server.",
+                },
             },
+        ),
+        _tool(
+            "explain_configs",
+            "Pure static 8-stage diagnosis with concrete field/ID evidence, tool visibility, and cross-client contrast. "
+            "Never launches processes or contacts networks.",
+            {
+                **_SELECTION,
+                "server": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional server name filter.",
+                },
+                "why_tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional exact tool name to analyze static config filter visibility.",
+                },
+            },
+            read_only=True,
         ),
         _tool(
             "audit_tokens",
@@ -135,12 +184,85 @@ TOOLS = {
             "Compare configured servers across clients without probing. Returns clients, rows with status cells, and unreadable columns.",
             _SELECTION,
         ),
+        _tool(
+            "inspect_client_capabilities",
+            "List declarative client profiles including toggle support, env syntax and placeholders.",
+            {"client": {"type": "string", "enum": sorted(CLIENT_REGISTRY)}},
+            read_only=True,
+        ),
+        _tool(
+            "plan_edit",
+            "Preview a redacted in-place server edit and return a copyable CLI command without writing to disk.",
+            {
+                "target": _ENDPOINT,
+                "server": {"type": "string", "minLength": 1},
+                "patch": {"type": "object"},
+            },
+            "target",
+            "server",
+            "patch",
+            read_only=True,
+        ),
+        _tool(
+            "plan_fix",
+            "Preview safe automatic configuration fixes without writing to disk.",
+            {
+                "target": _ENDPOINT,
+                "extract_secrets": {"type": "boolean", "default": False},
+            },
+            "target",
+            read_only=True,
+        ),
+        _tool(
+            "plan_sync",
+            "Preview synchronizing servers from source to target without writing to disk.",
+            {
+                "source": _ENDPOINT,
+                "target": _ENDPOINT,
+                "only": _STRING_LIST,
+                "exclude": _STRING_LIST,
+                "overwrite": {"type": "boolean", "default": False},
+                "include_disabled": {"type": "boolean", "default": False},
+            },
+            "source",
+            "target",
+            read_only=True,
+        ),
+        _tool(
+            "snapshot_schema",
+            "Export a fully anonymized structural schema snapshot safe for sharing.",
+            _SELECTION,
+            read_only=True,
+        ),
+    )
+}
+
+WRITE_TOOLS: dict[str, dict[str, Any]] = {
+    tool["name"]: tool
+    for tool in (
+        _tool(
+            "apply_edit",
+            "Apply a previously reviewed server edit with automatic backup. Requires confirm=true and expected_revision from plan_edit.",
+            {
+                "target": _ENDPOINT,
+                "server": {"type": "string", "minLength": 1},
+                "patch": {"type": "object"},
+                "expected_revision": {"type": "string", "minLength": 1},
+                "confirm": {"type": "boolean"},
+            },
+            "target",
+            "server",
+            "patch",
+            "expected_revision",
+            "confirm",
+            read_only=False,
+        ),
     )
 }
 
 
 def _valid_arguments(schema: dict, args: Any) -> bool:
-    """Check the small subset of JSON Schema used by this fixed tool catalog."""
+    """Validate arguments against the JSON Schema subset used by the tool catalog."""
     if not isinstance(args, dict) or not args.keys() >= set(schema["required"]):
         return False
     only = args.get("workspace_only")
@@ -154,26 +276,45 @@ def _valid_arguments(schema: dict, args: Any) -> bool:
             return False
         kind = rule["type"]
         kinds = kind if isinstance(kind, list) else [kind]
-        if isinstance(value, str):
+        if isinstance(value, bool):
+            if "boolean" not in kinds:
+                return False
+        elif isinstance(value, str):
             if "string" not in kinds or not value.strip() or "\x00" in value:
                 return False
             if "enum" in rule and value not in rule["enum"]:
                 return False
-        elif isinstance(value, bool):
-            if "boolean" not in kinds:
+        elif isinstance(value, int):
+            if "integer" in kinds:
+                if value < rule.get("minimum", value) or value > rule.get("maximum", value):
+                    return False
+            elif "number" in kinds:
+                if not rule["exclusiveMinimum"] < value <= rule["maximum"]:
+                    return False
+            else:
                 return False
-        elif kind == "number" and isinstance(value, (float, int)):
-            if not rule["exclusiveMinimum"] < value <= rule["maximum"]:
+        elif isinstance(value, float):
+            if "number" not in kinds or not rule["exclusiveMinimum"] < value <= rule["maximum"]:
                 return False
-        elif kind == "integer" and isinstance(value, int):
-            if value < rule["minimum"] or ("maximum" in rule and value > rule["maximum"]):
+        elif isinstance(value, dict):
+            if "object" not in kinds:
+                return False
+        elif isinstance(value, list):
+            if "array" not in kinds:
+                return False
+            item_rule = rule.get("items")
+            if (
+                item_rule
+                and item_rule.get("type") == "string"
+                and not all(isinstance(v, str) and v.strip() and "\x00" not in v for v in value)
+            ):
                 return False
         else:
             return False
     return True
 
 
-def _discover(args: dict, backups: bool, policy: Policy = DEFAULT) -> list[ClientConfig]:
+def _discover(service: RemedyService, args: dict, backups: bool):
     only = args.get("workspace_only", False)
     directory = args.get("workspace")
     if isinstance(only, str):
@@ -181,86 +322,93 @@ def _discover(args: dict, backups: bool, policy: Policy = DEFAULT) -> list[Clien
     workspace = Path(directory).expanduser() if directory else None
     if workspace and not workspace.is_dir():
         raise ValueError("Invalid workspace.")
-    return discover_configs(
+    return service.discover(
         clients=[args["client"]] if "client" in args else None,
         workspace=workspace,
         workspace_only=bool(only),
         include_missing=backups,
-        extra=policy.clients,
     )
 
 
-def _diagnostics(
-    configs: list[ClientConfig], args: dict, *, audit_only: bool, policy: Policy = DEFAULT
+def _run_tool(
+    name: str,
+    args: dict,
+    policy: Policy = DEFAULT,
+    *,
+    service: RemedyService | None = None,
+    allow_writes: bool = False,
 ) -> dict:
-    counter = select_counter(
-        args.get("tokenizer", "estimated"), args.get("require_exact", False)
-    )
-    probes = []
-    if audit_only or args.get("probe") or args.get("deep"):
-        probes = probe_configs(
+    svc = service or RemedyService(policy)
+    try:
+        if name == "list_rules":
+            return svc.rules(args.get("code"))
+        if name == "inspect_client_capabilities":
+            return svc.clients(args.get("client"))
+        if name == "diff_configs":
+            return svc.diff(args["source"], args["target"])
+        if name == "plan_edit":
+            return svc.plan_edit(args["target"], args["server"], args["patch"])
+        if name == "apply_edit":
+            if not allow_writes:
+                raise PermissionError("Write tools require --allow-writes.")
+            return svc.apply_edit(
+                args["target"],
+                args["server"],
+                args["patch"],
+                expected_revision=args["expected_revision"],
+                confirm=args["confirm"],
+            )
+        if name == "plan_fix":
+            return svc.plan_fix(
+                args["target"], extract_secrets=args.get("extract_secrets", False)
+            )
+        if name == "plan_sync":
+            return svc.plan_sync(
+                args["source"],
+                args["target"],
+                only=set(args["only"]) if "only" in args else None,
+                exclude=set(args["exclude"]) if "exclude" in args else None,
+                overwrite=args.get("overwrite", False),
+                include_disabled=args.get("include_disabled", False),
+            )
+        configs = _discover(svc, args, name == "list_backups")
+        if name == "server_matrix":
+            return svc.matrix(configs)
+        if name == "list_backups":
+            return svc.backups(configs)
+        if name == "scan_configs":
+            return svc.scan(configs)
+        if name == "snapshot_schema":
+            return svc.snapshot_schema(configs)
+        if name == "explain_configs":
+            return svc.explain(
+                configs, server=args.get("server"), why_tool=args.get("why_tool")
+            )
+        if name == "audit_tokens":
+            return svc.audit(
+                configs,
+                timeout=args.get("timeout", 8),
+                jobs=args.get("jobs", 1),
+                budget=args.get("budget", 12000),
+                context_window=args.get("context_window", 128000),
+                tokenizer=args.get("tokenizer", "estimated"),
+                require_exact=args.get("require_exact", False),
+                heavy_threshold=args.get("heavy_threshold", 400),
+            )
+        return svc.check(
             configs,
-            server=None,
+            probe=args.get("probe", False),
+            deep=args.get("deep", False),
+            server=args.get("server"),
             timeout=args.get("timeout", 8),
             jobs=args.get("jobs", 1),
-            deep=args.get("deep", False),
-            counter=counter,
+            strip_stderr=True,
+            explain=args.get("explain", False),
+            why_tool=args.get("why_tool"),
         )
-    # Subprocess logs may contain arbitrary untrusted data.
-    summaries = [{**p.to_dict(), "stderr": None} for p in probes]
-    failed = [p for p in summaries if not p["ok"]]
-    if audit_only:
-        errors = [c.parse_error for c in configs if c.parse_error]
-        audit = audit_probes(
-            probes,
-            budget=args.get("budget", 12000),
-            counter=counter,
-            context_window=args.get("context_window", 128000),
-            heavy_tool_threshold=args.get("heavy_threshold", 400),
-        )
-        return {
-            "audit": audit.to_dict(),
-            "complete": not failed and not errors,
-            "failed_probes": failed,
-            "parse_errors": errors,
-        }
-
-    issues = policy.apply(configs, diagnose_configs(configs) + probe_issues(probes))
-    return {
-        "configs": [c.to_dict() for c in configs],
-        "issues": [i.to_dict() for i in issues],
-        "probes": summaries,
-        "audit": audit_probes(probes).to_dict() if probes else None,
-        "summary": {
-            "errors": len(failed) + sum(i.severity == "error" for i in issues),
-            "warnings": sum(i.severity == "warning" for i in issues),
-        },
-    }
-
-
-def _run_tool(name: str, args: dict, policy: Policy = DEFAULT) -> dict:
-    if name == "list_rules":
-        return list_rules(args.get("code"), policy.rules)
-    if name == "diff_configs":
-        configs = [
-            resolve_endpoint(args[key], extra=policy.clients) for key in ("source", "target")
-        ]
-        if any(not c.exists or c.parse_error for c in configs):
-            raise ValueError("Unreadable endpoint.")
-        output = {"differences": compare_configs(*configs)}
-    else:
-        configs = _discover(args, name == "list_backups", policy)
-        if name == "server_matrix":
-            return server_matrix(configs)
-        if name == "list_backups":
-            output = {"backups": [b.to_dict() for b in list_backups(configs)]}
-        elif name == "scan_configs":
-            output = {"configs": [c.to_dict() for c in configs]}
-        else:
-            output = _diagnostics(
-                configs, args, audit_only=name == "audit_tokens", policy=policy
-            )
-    return scrub(output, protected_values(configs))
+    finally:
+        if service is None:
+            svc.close()
 
 
 def _error(request_id: Any, code: int, message: str) -> dict:
@@ -268,9 +416,12 @@ def _error(request_id: Any, code: int, message: str) -> dict:
 
 
 class Session:
-    def __init__(self, policy: Policy = DEFAULT) -> None:
+    def __init__(self, policy: Policy = DEFAULT, *, allow_writes: bool = False) -> None:
         self.policy = policy
-        self.tools = deepcopy(TOOLS) if policy.clients else TOOLS
+        self.allow_writes = allow_writes
+        self.service = RemedyService(policy)
+        catalog = {**TOOLS, **(WRITE_TOOLS if allow_writes else {})}
+        self.tools = deepcopy(catalog)
         if policy.clients:
             ids = sorted([*CLIENT_REGISTRY, *(c.client_id for c in policy.clients)])
             for tool in self.tools.values():
@@ -314,12 +465,40 @@ class Session:
             ):
                 self.ready = True
             return None
-        if method not in ("initialize", "ping", "tools/list", "tools/call"):
+        if method not in (
+            "initialize",
+            "server/discover",
+            "ping",
+            "tools/list",
+            "tools/call",
+        ):
             return _error(seq, -32601, "Method not found")
         if not isinstance(params, dict) or not isinstance(params.get("_meta", {}), dict):
             return _error(seq, -32602, "Invalid params")
+        meta = params.get("_meta", {})
+        meta_version = meta.get(META_PROTOCOL_VERSION)
+        if meta_version is not None and (
+            not isinstance(meta_version, str) or meta_version not in SUPPORTED
+        ):
+            return _error(seq, -32022, "Unsupported protocol version")
+        stateless_req = meta_version in STATELESS_VERSIONS
+        active_version = meta_version if stateless_req else self.version
+
         result: dict[str, Any] = {}
-        if method == "initialize":
+        if method == "server/discover":
+            if params.keys() - {"_meta"}:
+                return _error(seq, -32602, "Invalid discover parameters")
+            result = {
+                "resultType": "complete",
+                "cacheScope": "private",
+                "ttlMs": 0,
+                "supportedVersions": list(VERSION_ORDER),
+                "capabilities": {"tools": {"listChanged": False}},
+                "_meta": {
+                    META_SERVER_INFO: {"name": "mcp-remedy", "version": __version__}
+                },
+            }
+        elif method == "initialize":
             version = params.get("protocolVersion")
             if not isinstance(version, str) or not version.strip():
                 return _error(seq, -32602, "Expected protocolVersion")
@@ -335,38 +514,55 @@ class Session:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "mcp-remedy", "version": __version__},
             }
+            if self.version in STATELESS_VERSIONS:
+                self.ready = True
         elif method == "ping":
-            pass
-        elif not self.ready:
+            if active_version in STATELESS_VERSIONS:
+                result = {"resultType": "complete"}
+        elif not self.ready and not stateless_req:
             return _error(seq, -32002, "Server not initialized")
         elif method == "tools/list":
             if params.keys() - {"_meta"}:
                 return _error(seq, -32602, "Invalid list parameters")
             result = {"tools": list(self.tools.values())}
+            if active_version in STATELESS_VERSIONS:
+                result["resultType"] = "complete"
+                result["cacheScope"] = "private"
+                result["ttlMs"] = 0
         else:
             name = params.get("name")
             args = params.get("arguments", {})
-            if not isinstance(name, str) or name not in TOOLS:
+            if not isinstance(name, str) or name not in self.tools:
                 return _error(seq, -32602, "Unknown tool")
             if params.keys() - {"_meta", "name", "arguments"} or not _valid_arguments(
                 self.tools[name]["inputSchema"], args
             ):
                 return _error(seq, -32602, "Invalid tool arguments")
             try:
-                data = _run_tool(name, args, self.policy)
+                data = _run_tool(
+                    name,
+                    args,
+                    self.policy,
+                    service=self.service,
+                    allow_writes=self.allow_writes,
+                )
                 content = json.dumps(data, allow_nan=False)
             except Exception as exc:  # noqa: BLE001 - isolate untrusted handler failures
                 result = {
                     "isError": True,
                     "content": [{"type": "text", "text": tool_error_message(exc)}],
                 }
+                if active_version in STATELESS_VERSIONS:
+                    result["resultType"] = "complete"
             else:
                 result = {
                     "isError": False,
                     "content": [{"type": "text", "text": content}],
                 }
-                if self.version in ("2025-06-18", MCP_PROTOCOL_VERSION):
+                if active_version in ("2025-06-18", LEGACY_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION):
                     result["structuredContent"] = data
+                if active_version in STATELESS_VERSIONS:
+                    result["resultType"] = "complete"
         return {"jsonrpc": "2.0", "id": seq, "result": result}
 
 
@@ -374,8 +570,8 @@ def _encode(response: dict | list) -> bytes:
     return json.dumps(response, separators=(",", ":"), allow_nan=False).encode()
 
 
-def serve(policy: Policy = DEFAULT) -> int:
-    session = Session(policy)
+def serve(policy: Policy = DEFAULT, *, allow_writes: bool = False) -> int:
+    session = Session(policy, allow_writes=allow_writes)
     stream = sys.stdin.buffer
     try:
         while line := stream.readline(MAX_MESSAGE + 1):
@@ -394,7 +590,6 @@ def serve(policy: Policy = DEFAULT) -> int:
                     try:
                         response = session.respond(message)
                     except Exception:  # noqa: BLE001 - isolate each RPC request
-                        # Never echo exception text or request data across the protocol boundary.
                         response = _error(None, -32603, "Internal error")
             if response is not None:
                 try:
@@ -410,4 +605,6 @@ def serve(policy: Policy = DEFAULT) -> int:
                 sys.stdout.buffer.flush()
     except (BrokenPipeError, KeyboardInterrupt):
         pass
+    finally:
+        session.service.close()
     return 0

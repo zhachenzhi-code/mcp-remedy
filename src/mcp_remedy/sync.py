@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .models import ClientConfig, ServerSpec, SyncAction
-from .parsers import load_client_config, save_servers_to_config
+from .mutations import UpsertServer, mutate_config
 
 
 def changed_fields(left: ServerSpec, right: ServerSpec) -> list[str]:
@@ -153,21 +153,13 @@ def execute_sync(
         overwrite=overwrite,
         include_disabled=include_disabled,
     )
-    has_changes = any(a.action in ("add", "update") for a in actions)
-    if not has_changes:
+    ops = [
+        UpsertServer(a.server_name, merged[a.server_name], overwrite=True, reason=a.reason)
+        for a in actions
+        if a.action != "skip"
+    ]
+    if not ops:
         return actions, None
 
-    backup_path = save_servers_to_config(
-        target.path,
-        target.config_format,
-        merged,
-        backup=backup,
-        dry_run=dry_run,
-        changes={a.server_name for a in actions if a.action != "skip"},
-        revision=target.revision,
-        expect_missing=not target.exists,
-    )
-    if not dry_run:
-        target.exists = True
-        load_client_config(target)
-    return actions, backup_path
+    result = mutate_config(target, ops, dry_run=dry_run, backup=backup)
+    return actions, result.backup

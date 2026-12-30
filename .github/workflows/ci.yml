@@ -7,6 +7,32 @@ on:
     branches: [main]
 
 jobs:
+  lint-and-contracts:
+    name: Lint & Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install package, dev tools, and ruff
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" ruff
+
+      - name: Ruff lint
+        run: ruff check src tests tools
+
+      - name: Verify frozen CLI and MCP tool contracts
+        run: python tools/freeze_contracts.py check
+
+      - name: Validate JSON Schema instances and legacy compatibility
+        run: pytest -v tests/test_v1.py tests/test_v2_hardening.py
+
   test:
     name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
@@ -37,4 +63,94 @@ jobs:
         run: |
           mcp-remedy --version
           mcp-remedy scan --workspace-only . --json
+          mcp-remedy check --workspace-only . --explain --json
           mcp-remedy restore --list --json
+
+  build-and-wheel-smoke:
+    name: Wheel & Clean Install Smoke (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12", "3.14"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir dist
+
+      - name: Install wheel cleanly with zero extra runtime dependencies
+        shell: bash
+        run: |
+          python -m venv clean-venv
+          if [ -x clean-venv/bin/python ]; then
+            VENV_PY=clean-venv/bin/python
+            VENV_CLI=clean-venv/bin/mcp-remedy
+          else
+            VENV_PY=clean-venv/Scripts/python.exe
+            VENV_CLI=clean-venv/Scripts/mcp-remedy.exe
+          fi
+          "$VENV_PY" -m pip install --no-deps dist/*.whl
+          "$VENV_CLI" --version
+          "$VENV_CLI" scan --workspace-only . --json
+          "$VENV_PY" -c "
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          from mcp_remedy.dashboard import _load_web_assets
+          page, assets = _load_web_assets()
+          assert 'MCP Remedy' in page and '/static/js/app.js' in assets
+          assert '/static/js/components/diagnostics.js' in assets
+          assert '/static/js/components/session_inspector.js' in assets
+          with tempfile.TemporaryDirectory() as td:
+              cfg = Path(td) / 'c.json'
+              cfg.write_text(json.dumps({'mcpServers': {'self': {'command': sys.executable, 'args': ['-m', 'mcp_remedy', 'serve']}}}), encoding='utf8')
+              out = subprocess.check_output([sys.executable, '-m', 'mcp_remedy', 'check', '--file', str(cfg), '--probe', '--require-probes', '--explain', '--json'], text=True)
+              data = json.loads(out)
+              assert data['probe_coverage']['passed'] == 1, data
+              assert data['probes'][0]['tool_count'] >= 13, data
+          print('WHEEL_SMOKE_OK')
+          "
+
+  browser-e2e-windows:
+    name: Browser E2E (Windows / Playwright)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install package with dev and e2e dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,e2e]"
+          python -m playwright install chromium
+
+      - name: Run mandatory browser E2E suite (fails if missing browser or skipped)
+        env:
+          MCP_REMEDY_REQUIRE_E2E: "1"
+        run: |
+          pytest -v --junitxml=e2e-report.xml tests/test_e2e_browser.py
+          python -c "
+          import xml.etree.ElementTree as ET
+          root = ET.parse('e2e-report.xml').getroot()
+          suite = root if root.tag == 'testsuite' else root.find('testsuite')
+          tests = int(suite.attrib['tests'])
+          skipped = int(suite.attrib.get('skipped', '0'))
+          failures = int(suite.attrib.get('failures', '0')) + int(suite.attrib.get('errors', '0'))
+          print(f'E2E summary: tests={tests}, skipped={skipped}, failures={failures}')
+          assert tests >= 2 and skipped == 0 and failures == 0
+          "

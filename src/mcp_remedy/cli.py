@@ -12,10 +12,18 @@ from pathlib import Path
 
 from .arguments import build_parser
 from .commands.audit import _cmd_audit
+from .commands.auth import _cmd_auth
+from .commands.call import call_tool, inspect_prompt, inspect_resource
 from .commands.common import _error, _safe_print
-from .commands.inspect import _cmd_check, _cmd_scan
+from .commands.inspect import _cmd_check, _cmd_clients, _cmd_scan, _cmd_snapshot
 from .commands.repair import _cmd_fix, _cmd_restore
-from .commands.transfer import _cmd_export, _cmd_sync, _cmd_templates
+from .commands.transfer import (
+    _cmd_edit,
+    _cmd_export,
+    _cmd_lifecycle,
+    _cmd_sync,
+    _cmd_templates,
+)
 from .discovery import (
     discover_configs,
     load_custom_config,
@@ -55,6 +63,7 @@ def _resolve_targets(args: argparse.Namespace) -> list[ClientConfig]:
         include_missing=include_missing,
         workspace_only=bool(workspace_only),
         extra=args.policy.clients,
+        overrides=args.policy.profile_overrides,
     )
 
 
@@ -101,11 +110,19 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(args, "config") and not paths:
         parser.error("Spell --config in full.")
     args.policy = policy
-    endpoint = partial(resolve_endpoint, extra=policy.clients) if ids else resolve_endpoint
+    endpoint = (
+        partial(
+            resolve_endpoint,
+            extra=policy.clients,
+            overrides=policy.profile_overrides,
+        )
+        if ids or policy.profile_overrides
+        else resolve_endpoint
+    )
     if args.command == "serve":
         from .mcp_server import serve
 
-        return serve(policy)
+        return serve(policy, allow_writes=args.allow_writes)
     theme = Theme(use_color=False if args.no_color else None)
 
     try:
@@ -147,6 +164,10 @@ def main(argv: list[str] | None = None) -> int:
                 else format_rules(args.code, theme, policy.rules)
             )
             return 0
+        if args.command == "clients":
+            return _cmd_clients(args)
+        if args.command == "snapshot-schema":
+            return _cmd_snapshot(args, _targets(args))
         if args.command == "matrix":
             matrix = server_matrix(_resolve_targets(args))
             _safe_print(json.dumps(matrix, indent=2) if args.json else format_matrix(matrix))
@@ -161,6 +182,22 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_fix(args, theme, _targets(args))
         if args.command == "templates":
             return _cmd_templates(args)
+        if args.command in ("enable", "disable", "remove"):
+            return _cmd_lifecycle(args, endpoint(args.target))
+        if args.command == "edit":
+            return _cmd_edit(args, endpoint(args.target))
+        if args.command == "call":
+            return call_tool(args, endpoint(args.client))
+        if args.command == "resource":
+            return inspect_resource(args, endpoint(args.client))
+        if args.command == "prompt":
+            return inspect_prompt(args, endpoint(args.client))
+        if args.command == "auth":
+            if bool(args.url) == bool(args.client or args.server) or (
+                bool(args.client) != bool(args.server)
+            ):
+                return _error(args, "Specify either --url URL or both --client and --server.")
+            return _cmd_auth(args, endpoint)
         if args.command == "export":
             return _cmd_export(args, endpoint)
         if args.command in ("sync", "diff", "add", "import", "self-install"):

@@ -9,8 +9,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_remedy.endpoints import sse_endpoint
 from mcp_remedy.handshake import probe_configs, probe_server
+from mcp_remedy.http_transport import HTTPTransport
 from mcp_remedy.models import ClientConfig, HandshakeResult, ServerSpec
+from mcp_remedy.protocol import ToolCall
 
 FAKE = str(Path(__file__).with_name("fake_mcp_server.py"))
 
@@ -70,7 +73,7 @@ class StdioTests(unittest.TestCase):
         lock = threading.Lock()
         active = peak = 0
 
-        def fake(client, spec, timeout):
+        def fake(client, spec, timeout, **_kwargs):
             nonlocal active, peak
             with lock:
                 active += 1
@@ -95,6 +98,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         if session:
             self.send_header("Mcp-Session-Id", "probe-1")
+            if self.path == "/duplicate-session":
+                self.send_header("Mcp-Session-Id", "probe-2")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -106,9 +111,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/foreign":
             self.wfile.write(b"event: endpoint\ndata: https://other.invalid/messages\n\n")
             return
+        if self.path == "/invalid":
+            self.wfile.write(b"event: endpoint\ndata: /messages%XZ\n\n")
+            return
         self.wfile.write(b"event: endpoint\ndata: /messages\n\n")
         self.wfile.flush()
-        for _ in range(3):
+        for _ in range(4 if self.path == "/call-sse" else 3):
             try:
                 self.wfile.write(self.server.events.get(timeout=3))
                 self.wfile.flush()
@@ -143,11 +151,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "protocolVersion": "2025-03-26",
                 "capabilities": {"tools": {}},
             }
+        elif method == "tools/call":
+            if self.path == "/call-redirect":
+                self.send_response(307)
+                self.send_header("Location", "https://other.invalid/messages")
+                self.end_headers()
+                return
+            if self.path == "/call-denied":
+                self.reply(403)
+                return
+            data = {
+                "content": [{"type": "text", "text": "done"}],
+                "structuredContent": msg["params"],
+            }
+            if self.path == "/call-bad":
+                data["content"] = "bad"
         elif msg["params"].get("cursor") == "next":
             data = {"tools": [{"name": "second"}]}
         else:
             data = {"tools": [{"name": "first"}], "nextCursor": "next"}
         response = {"jsonrpc": "2.0", "id": msg["id"], "result": data}
+        if self.path == "/call-rpc" and method == "tools/call":
+            response = {"jsonrpc": "2.0", "id": msg["id"], "error": {"message": "unavailable"}}
         if self.path == "/mismatch":
             response["id"] = 404
         if self.path == "/rpc-error":
@@ -185,7 +210,7 @@ class RemoteTests(unittest.TestCase):
         cls.http.server_close()
         cls.worker.join()
 
-    def probe(self, path, transport="http"):
+    def probe(self, path, transport="http", tool=None):
         self.http.records = []
         with patch.dict(os.environ, {"MCP_TEST_BEARER": "test-token", "NO_PROXY": "127.0.0.1"}):
             spec = ServerSpec(
@@ -194,7 +219,29 @@ class RemoteTests(unittest.TestCase):
                 url=self.url + path,
                 raw={"bearer_token_env_var": "MCP_TEST_BEARER"},
             )
-            return probe_server("codex", spec, timeout=3)
+            return probe_server("codex", spec, timeout=3, tool=tool)
+
+    def test_single_tool_uses_the_negotiated_session(self):
+        for path in ("/json", "/stream", "/call-sse"):
+            tool = ToolCall("second", {"hello": 42})
+            legacy = path == "/call-sse"
+            result = self.probe(path, "sse" if legacy else "http", tool)
+            self.assertTrue(result.ok, result.error)
+            self.assertEqual(
+                tool.response["structuredContent"],
+                {"name": "second", "arguments": {"hello": 42}},
+            )
+            methods = [
+                "initialize",
+                "notifications/initialized",
+                "tools/list",
+                "tools/list",
+                "tools/call",
+            ]
+            self.assertEqual(
+                [r[0] for r in self.http.records], methods + ([] if legacy else ["DELETE"])
+            )
+            self.assertEqual(self.http.records[4][2]["id"], 4)
 
     def test_json_and_streamable_sse(self):
         for path in ["/json", "/stream"]:
@@ -249,6 +296,90 @@ class RemoteTests(unittest.TestCase):
                 "net", "http", url=self.url, raw={"bearer_token_env_var": "MISSING"}
             )
             self.assertIn("Missing environment", probe_server("test", spec).error)
+
+    def assert_cleanup(self):
+        self.assertEqual([r[0] for r in self.http.records].count("DELETE"), 1)
+        self.assertEqual(self.http.records[-1][0], "DELETE")
+        self.assertEqual(self.http.records[-1][1]["Mcp-Session-Id"], "probe-1")
+
+    def test_call_failure_tears_down_session(self):
+        for path, reason in (
+            ("/call-bad", "invalid tool result"),
+            ("/call-denied", "403"),
+            ("/call-rpc", "unavailable"),
+            ("/call-redirect", "307"),
+        ):
+            with self.subTest(path=path):
+                result = self.probe(path, tool=ToolCall("second", {}))
+                self.assertFalse(result.ok)
+                self.assertIn(reason, result.error)
+                self.assert_cleanup()
+                self.assertEqual([r[0] for r in self.http.records].count("tools/call"), 1)
+
+    def test_unknown_tool_session_cleanup(self):
+        self.assertFalse(self.probe("/stream", tool=ToolCall("unknown", {})).ok)
+        self.assert_cleanup()
+        self.assertNotIn("tools/call", [r[0] for r in self.http.records])
+
+    def test_bad_initialize_session_cleanup(self):
+        self.assertFalse(self.probe("/mismatch", tool=ToolCall("first", {})).ok)
+        self.assert_cleanup()
+
+    def test_ambiguous_session_rejected(self):
+        result = self.probe("/duplicate-session", tool=ToolCall("first", {}))
+        self.assertIn("Ambiguous", result.error)
+        self.assertEqual([r[0] for r in self.http.records], ["initialize"])
+
+    def test_expired_session_cleanup_is_idempotent(self):
+        self.http.records = []
+        with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1"}):
+            transport = HTTPTransport(
+                ServerSpec("http", "http", url=self.url), time.monotonic() + 3
+            )
+            transport.send({"id": 1, "method": "initialize"})
+            transport.deadline = time.monotonic() - 1
+            transport.close()
+            transport.close()
+        self.assert_cleanup()
+
+    def test_invalid_and_foreign_sse_never_receive_calls(self):
+        for path in ("/invalid", "/foreign"):
+            result = self.probe(path, "sse", ToolCall("first", {"key": "private"}))
+            self.assertFalse(result.ok)
+            self.assertEqual(self.http.records, [])
+
+    def test_invalid_sse_endpoint_spellings(self):
+        for endpoint in (
+            "///other",
+            "https:relative",
+            "//user@127.0.0.1/",
+            "/a#frag",
+            "/%",
+            "/a%2",
+            "/a%zz",
+            "/\\evil",
+            "//127.0.0.1:0/",
+            "://invalid",
+            "file:///tmp",
+            "//127.0.0.1:1/a",
+            "/a b",
+            "/a\nb",
+        ):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                sse_endpoint(self.url, endpoint)
+
+    def test_legacy_stream_closed_on_invalid_endpoint(self):
+        with patch.dict(os.environ, {"NO_PROXY": "127.0.0.1"}):
+            transport = HTTPTransport(
+                ServerSpec("sse", "sse", url=self.url + "/foreign"), time.monotonic() + 3
+            )
+            try:
+                with self.assertRaisesRegex(ValueError, "cross-origin"):
+                    transport.send({"id": 1, "method": "initialize"})
+                stream = transport.stream
+            finally:
+                transport.close()
+        self.assertTrue(stream.closed)
 
 
 class StreamingTests(unittest.TestCase):

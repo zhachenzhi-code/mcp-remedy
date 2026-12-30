@@ -135,6 +135,33 @@ MCP012 = Rule(
     "Preview fix --dry-run to trim the endpoint.",
     'Before: "url":" https://example.org/mcp "\nAfter: "url":"https://example.org/mcp"',
 )
+MCP013 = Rule(
+    "MCP013",
+    "Undeclared VS Code input variable",
+    "warning",
+    False,
+    "An ${input:...} reference does not match any entry declared in this file's top-level inputs list.",
+    "Add the matching input id to the file's inputs array or fix the misspelled reference.",
+    'Before: "${input:region_typo}"\nAfter: "${input:region}" with {"inputs":[{"id":"region","type":"promptString"}]}',
+)
+MCP014 = Rule(
+    "MCP014",
+    "Project configuration requires host trust",
+    "info",
+    False,
+    "This project configuration was discovered statically, but the host client only loads it when the project is trusted.",
+    "Confirm project trust in the host client. Pass --file explicitly to probe or edit this file directly.",
+    "mcp-remedy check --file ./.codex/config.toml --probe",
+)
+MCP015 = Rule(
+    "MCP015",
+    "Shared configuration has diverging client interpretations",
+    "warning",
+    False,
+    "Multiple selected clients can read this physical file, and their variable or placeholder rules resolve different launch parameters.",
+    "Select one target client explicitly with --client ID before probing or connecting.",
+    "mcp-remedy check --workspace-only . --client claude-code --probe",
+)
 WIN001 = Rule(
     "WIN001",
     "Windows batch runner",
@@ -270,6 +297,24 @@ PROTO004 = Rule(
     "Document required fields or verify the constraints are supplied by another schema.",
     '{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}',
 )
+PROTO005 = Rule(
+    "PROTO005",
+    "Non-JSON stdout output during stdio handshake",
+    "warning",
+    False,
+    "The server wrote non-protocol text to stdout before or during MCP JSON-RPC framing. Strict clients can fail to parse stdout.",
+    "Send server logs, banners, and diagnostics to stderr instead of stdout.",
+    "Before: console.log('ready')\nAfter: console.error('ready')",
+)
+PROTO006 = Rule(
+    "PROTO006",
+    "Missing required MCP 2026-07-28 response field",
+    "warning",
+    False,
+    "The server negotiated MCP 2026-07-28, but a JSON-RPC result omitted or mistyped required fields such as resultType, cacheScope, or ttlMs.",
+    "Return resultType on all 2026-07-28 results, plus cacheScope ('private'|'public') and non-negative integer ttlMs on discover and list responses.",
+    'Before: {"tools":[]}\nAfter: {"resultType":"complete","cacheScope":"private","ttlMs":0,"tools":[]}',
+)
 DUP001 = Rule(
     "DUP001",
     "Server definitions differ",
@@ -312,10 +357,13 @@ CATEGORIES = {
         MCP010,
         MCP011,
         MCP012,
+        MCP013,
+        MCP014,
+        MCP015,
     ),
     "Windows": (WIN001, WIN002, WIN003),
     "Security": (SEC001, SEC002, SEC003, SEC004, SEC005, SEC006, SEC007, SEC008),
-    "Protocol": (PROTO001, PROTO002, PROTO003, PROTO004),
+    "Protocol": (PROTO001, PROTO002, PROTO003, PROTO004, PROTO005, PROTO006),
     "Drift": (DUP001,),
     "Tools": (TOOL001,),
     "Probes": (PROBE001,),

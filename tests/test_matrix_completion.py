@@ -186,6 +186,8 @@ class CompletionTests(unittest.TestCase):
             a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction)
         )
         self.assertEqual(len(CLIENT_REGISTRY), 17)
+        for name in ("enable", "disable", "remove", "call", "--args-file", "--allow-writes"):
+            self.assertIn(name, script)
         for name in [*commands, *CLIENT_REGISTRY, *TEMPLATES, "bash", "zsh", "powershell"]:
             self.assertIn(name, script)
         for command in [parser, *commands.values()]:

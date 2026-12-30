@@ -22,6 +22,7 @@ from .common import _error, _json, _safe_print
 
 
 def _cmd_restore(args: argparse.Namespace, theme: Theme, configs: list[ClientConfig]) -> int:
+    configs = [c for c in configs if c.write_allowed]
     if args.file and not args.backup and not configs[0].exists and not list_backups(configs):
         return _error(args, f"file not found and no backups beside: {args.file}", 2)
 
@@ -99,15 +100,17 @@ def _cmd_restore(args: argparse.Namespace, theme: Theme, configs: list[ClientCon
 
 
 def _cmd_fix(args: argparse.Namespace, theme: Theme, configs: list[ClientConfig]) -> int:
+    skipped_untrusted = [cfg for cfg in configs if not cfg.write_allowed]
+    writable = [cfg for cfg in configs if cfg.write_allowed]
 
-    for cfg in configs:
+    for cfg in writable:
         if cfg.parse_error:
             return _error(args, cfg.parse_error, 1)
     pins = load_pins(Path(args.pin_versions).expanduser()) if args.pin_versions else None
-    secrets = protected_values(configs)
+    secrets = protected_values(writable)
     required = {}
     if args.extract_secrets:
-        for cfg in configs:
+        for cfg in writable:
             updated, _ = plan_fixes(cfg, extract_secrets=True)
             for name, spec in cfg.servers.items():
                 for key, value in spec.env.items():
@@ -131,7 +134,7 @@ def _cmd_fix(args: argparse.Namespace, theme: Theme, configs: list[ClientConfig]
         secrets = (*(v for v in secrets if not refs.fullmatch(v)), *required.values())
     all_actions: list[FixAction] = []
     backups: list[Path] = []
-    for cfg in configs:
+    for cfg in writable:
         if not cfg.exists or cfg.parse_error:
             continue
         actions, bp = apply_fixes(
@@ -162,6 +165,11 @@ def _cmd_fix(args: argparse.Namespace, theme: Theme, configs: list[ClientConfig]
             )
         )
     else:
+        for cfg in skipped_untrusted:
+            _safe_print(
+                f"Skipped project config requiring host trust ({cfg.client_name}): {cfg.path}. "
+                "Pass --file explicitly to edit it."
+            )
         if required:
             _safe_print(
                 "Set these variables in your client environment or private .env file before restarting. Backups retain the original values."

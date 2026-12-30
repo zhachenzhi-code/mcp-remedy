@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -145,9 +145,15 @@ class ClientConfig:
     servers: dict[str, ServerSpec] = field(default_factory=dict)
     parse_error: str | None = None
     revision: str | None = field(default=None, repr=False, compare=False)
+    profile: Any = field(default=None, repr=False, compare=False)
+    candidate_clients: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    host_trust_required: bool = field(default=False, repr=False, compare=False)
+    execution_allowed: bool = field(default=True, repr=False, compare=False)
+    write_allowed: bool = field(default=True, repr=False, compare=False)
+    declared_inputs: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "client_id": self.client_id,
             "client_name": self.client_name,
             "path": str(self.path),
@@ -158,6 +164,11 @@ class ClientConfig:
             "servers": [s.to_dict() for s in self.servers.values()],
             "parse_error": self.parse_error,
         }
+        if len(self.candidate_clients) > 1:
+            data["candidate_clients"] = list(self.candidate_clients)
+        if self.host_trust_required:
+            data["host_trust_required"] = True
+        return data
 
 
 @dataclass
@@ -202,11 +213,56 @@ class HandshakeResult:
     ping_ms: float | None = None
     timings_ms: dict[str, list[float]] = field(default_factory=dict)
     scope: str = "custom"
+    non_json_stdout_count: int = 0
+    # Internal-only execution telemetry (excluded from to_dict() public serialization).
+    execution_state: Literal["not_attempted", "preflight_blocked", "attempted", "connected"] = (
+        field(default="attempted", repr=False, compare=False)
+    )
+    block_code: str | None = field(default=None, repr=False, compare=False)
+    completed_steps: list[str] = field(default_factory=list, repr=False, compare=False)
+    failed_method: str | None = field(default=None, repr=False, compare=False)
+    failure_kind: str | None = field(default=None, repr=False, compare=False)
+    auth_failure_code: str | None = field(default=None, repr=False, compare=False)
+    protocol_fallback: bool = field(default=False, repr=False, compare=False)
+    deep_requested: bool = field(default=False, repr=False, compare=False)
+    advertised_capabilities: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    protocol_compat_warnings: dict[str, list[str]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    observed_at: str | None = field(default=None, repr=False, compare=False)
+    tools_capability_declared: bool | None = field(default=None, repr=False, compare=False)
+    tools_list_requested: bool = field(default=False, repr=False, compare=False)
+    inventory_complete: bool | None = field(default=None, repr=False, compare=False)
+    inventory_state: str | None = field(default=None, repr=False, compare=False)
+    duplicate_tool_names: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        # Do not deep-copy large, private input schemas just to discard them.
-        data = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "tools"}
-        data["tools"] = [t.to_dict() for t in self.tools]
+        # Explicit public field whitelist so internal diagnostic metadata never leaks.
+        data: dict[str, Any] = {
+            "server_name": self.server_name,
+            "client_id": self.client_id,
+            "transport": self.transport,
+            "ok": self.ok,
+            "latency_ms": self.latency_ms,
+            "protocol_version": self.protocol_version,
+            "server_name_reported": self.server_name_reported,
+            "server_version": self.server_version,
+            "tool_count": self.tool_count,
+            "tool_names": list(self.tool_names),
+            "tools": [t.to_dict() for t in self.tools],
+            "estimated_tokens": self.estimated_tokens,
+            "error": self.error,
+            "stderr": self.stderr,
+            "config_path": self.config_path,
+            "pages": self.pages,
+            "resource_count": self.resource_count,
+            "prompt_count": self.prompt_count,
+            "ping_ms": self.ping_ms,
+            "timings_ms": dict(self.timings_ms),
+            "scope": self.scope,
+        }
+        if self.non_json_stdout_count > 0:
+            data["non_json_stdout_count"] = self.non_json_stdout_count
         return data
 
 

@@ -105,7 +105,11 @@ def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:
         if old == new and type(old) is type(new):
             return
         mapping = isinstance(old, dict) and isinstance(new, dict)
-        sequence = isinstance(old, list) and isinstance(new, list) and len(old) <= len(new)
+        sequence = isinstance(old, list) and isinstance(new, list)
+        # Match surviving Continue entries to retain comments between servers.
+        if sequence and len(old) > len(new):
+            items = iter(old)
+            sequence = all(item in items for item in new)
         if not mapping and not sequence:
             edits.append((start, end, render(new, indent(start))))
             return
@@ -124,15 +128,30 @@ def patch(text: str, before: dict[str, Any], after: dict[str, Any]) -> str:
             else:
                 key = idx
             _, last_end = decoder.raw_decode(cleaned, pos)
-            remove = mapping and key not in new
+            remove = (
+                key not in new
+                if mapping
+                else (len(new) < len(old) and (kept == len(new) or old[idx] != new[kept]))
+            )
             # Keep the separator only between surviving entries. Comments outside
             # the removed key/value are left at their original offsets.
             if idx and (remove or not kept):
                 edits.append((comma, comma + 1, ""))
             if remove:
-                edits.append((item_start, last_end, ""))
+                # Keep comments inside deleted entries, skipping quoted URLs.
+                notes = [
+                    token[0]
+                    + (newline + indent(item_start) if token[0].startswith("//") else "")
+                    for token in re.finditer(
+                        r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*.*?\*/',
+                        text[item_start:last_end],
+                        re.DOTALL,
+                    )
+                    if token[0].startswith("/")
+                ]
+                edits.append((item_start, last_end, "".join(notes)))
             else:
-                visit(pos, last_end, old[key], new[key])
+                visit(pos, last_end, old[key], new[key if mapping else kept])
                 kept += 1
             pos = skip(last_end)
         if not kept and not new and old:

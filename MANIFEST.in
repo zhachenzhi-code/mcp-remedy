@@ -3,8 +3,9 @@ include docs/demo.svg
 recursive-include tests *.py
 recursive-include tests/fixtures *.json *.jsonc *.toml
 include docs/compatibility.md
+include docs/guide.md docs/guide.zh-CN.md
 include docs/examples/*.json
-include src/mcp_remedy/dashboard.html
+recursive-include src/mcp_remedy/web *.html *.css *.js
 include docs/dashboard.png docs/dashboard-zh.png
 recursive-include src/mcp_remedy/contracts *.json
 include tools/freeze_contracts.py docs/v1.md docs/examples/team.toml

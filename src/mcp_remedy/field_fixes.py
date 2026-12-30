@@ -6,6 +6,7 @@ import re
 from copy import deepcopy
 from pathlib import Path, PureWindowsPath
 
+from .clients import UnsupportedOperation, profile_for
 from .models import ClientConfig, ServerSpec
 
 OPTIONAL = ("args", "env", "headers", "http_headers", "env_http_headers", "cwd")
@@ -61,15 +62,15 @@ def env_reference(cfg: ClientConfig, key: str) -> str:
         raise ValueError(
             "Cannot extract a credential with an invalid environment variable name."
         )
-    if cfg.config_format == "json_opencode":
-        return "{env:" + key + "}"
-    if (
-        cfg.config_format == "json_vscode_servers"
-        or cfg.client_id == "cursor"
-        or cfg.path.parent.name.lower() == ".cursor"
-    ):
-        return "${env:" + key + "}"
-    return "${" + key + "}"
+    profile = profile_for(cfg)
+    if profile.env_style == "codex_forward":
+        return "env_vars: " + key
+    ref = profile.env_reference(key)
+    if ref is None:
+        raise UnsupportedOperation(
+            f"{profile.client_name} does not expand environment variable placeholders in its config file."
+        )
+    return ref
 
 
 def forward_codex(spec: ServerSpec, key: str) -> None:

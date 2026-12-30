@@ -20,11 +20,17 @@ ARGS = ["-m", "mcp_remedy", "serve"]
 TOOLS = {
     "scan_configs",
     "check_configs",
+    "explain_configs",
     "audit_tokens",
     "diff_configs",
     "list_backups",
     "list_rules",
     "server_matrix",
+    "inspect_client_capabilities",
+    "plan_edit",
+    "plan_fix",
+    "plan_sync",
+    "snapshot_schema",
 }
 
 
@@ -139,7 +145,7 @@ class ServerTests(unittest.TestCase):
         )
         self.assertEqual(init["result"]["protocolVersion"], MCP_PROTOCOL_VERSION)
         self.assertEqual(pong["id"], "ping")
-        self.assertEqual(pong["result"], {})
+        self.assertEqual(pong["result"], {"resultType": "complete"})
 
         def data(response):
             result = response["result"]
@@ -271,9 +277,22 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(set(props), {"code"})
                 self.assertFalse(schema["required"])
                 self.assertTrue(tool["annotations"]["readOnlyHint"])
+            elif tool["name"] == "inspect_client_capabilities":
+                self.assertEqual(set(props), {"client"})
+                self.assertEqual(len(props["client"]["enum"]), 17)
+                self.assertTrue(tool["annotations"]["readOnlyHint"])
             elif tool["name"] == "diff_configs":
                 self.assertEqual(set(schema["required"]), {"source", "target"})
                 self.assertEqual(set(props), {"source", "target"})
+            elif tool["name"] == "plan_edit":
+                self.assertEqual(set(schema["required"]), {"target", "server", "patch"})
+                self.assertTrue(tool["annotations"]["readOnlyHint"])
+            elif tool["name"] == "plan_fix":
+                self.assertEqual(set(schema["required"]), {"target"})
+                self.assertTrue(tool["annotations"]["readOnlyHint"])
+            elif tool["name"] == "plan_sync":
+                self.assertEqual(set(schema["required"]), {"source", "target"})
+                self.assertTrue(tool["annotations"]["readOnlyHint"])
             else:
                 self.assertEqual(len(props["client"]["enum"]), 17)
                 self.assertIn("workspace_only", props)
@@ -318,7 +337,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(error["result"]["isError"])
         self.assertIn("REDACTED", error["result"]["content"][0]["text"])
         self.assertFalse(good["result"]["isError"])
-        self.assertEqual(ping["result"], {})
+        self.assertEqual(ping["result"], {"resultType": "complete"})
 
     def test_invalid_handler_output_cannot_break_stream(self):
         lines = [*initialize(), call(1, "check_configs"), request(2, "ping")]
