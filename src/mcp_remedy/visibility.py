@@ -628,6 +628,13 @@ def _build_tool_query(
         )
     if cfg.host_trust_required:
         unverified.append(f"{cfg.client_name} host project trust state is unverified.")
+    cfg_profile = profile_for(cfg)
+    if (
+        cfg.scope == "workspace"
+        and cfg.project_key is None
+        and cfg_profile.workspace_approval_hint
+    ):
+        unverified.append(cfg_profile.workspace_approval_hint)
     if filter_dec["reason"] == "in_allowlist_param_pattern":
         unverified.append(
             "Parameter-scoped includeTools matching applies to tool discovery only; "

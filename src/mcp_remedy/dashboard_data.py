@@ -641,10 +641,17 @@ class Dashboard:
         if not self.allow_probes:
             return []
         protected = self._session_scrub_values()
-        indices = {str(cfg.path): i for i, cfg in enumerate(self.configs)}
+        by_scoped = {
+            (cfg.client_id, str(cfg.path), cfg.scope): i for i, cfg in enumerate(self.configs)
+        }
+        by_path = {str(cfg.path): i for i, cfg in enumerate(self.configs)}
         rows = []
         for item in self.pool.status():
-            idx = indices.get(item.pop("config_path", ""))
+            cpath = item.pop("config_path", "")
+            scope = item.pop("scope", "global")
+            idx = by_scoped.get((item.get("client_id", ""), cpath, scope))
+            if idx is None:
+                idx = by_path.get(cpath)
             if idx is None:
                 continue
             rows.append({"config_index": idx, **scrub(item, protected)})
@@ -654,10 +661,15 @@ class Dashboard:
         if not self.allow_probes or not self.probes:
             return []
         protected = protected_values(self.configs)
-        indices = {(cfg.client_id, str(cfg.path)): i for i, cfg in enumerate(self.configs)}
+        by_scoped = {
+            (cfg.client_id, str(cfg.path), cfg.scope): i for i, cfg in enumerate(self.configs)
+        }
+        by_path = {(cfg.client_id, str(cfg.path)): i for i, cfg in enumerate(self.configs)}
         tools = []
         for probe in self.probes:
-            index = indices.get((probe.client_id, probe.config_path))
+            index = by_scoped.get((probe.client_id, probe.config_path, probe.scope))
+            if index is None:
+                index = by_path.get((probe.client_id, probe.config_path))
             if index is None or not probe.ok:
                 continue
             for tool in probe.tools:

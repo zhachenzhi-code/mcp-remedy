@@ -111,7 +111,20 @@ def load_client_config(cfg: ClientConfig) -> ClientConfig:
                 and isinstance(item.get("id"), str)
                 and item["id"].strip()
             )
-        raw = _extract_servers_dict(data, cfg.config_format)
+        if cfg.project_key is not None:
+            projects = data.get("projects")
+            proj_entry = projects.get(cfg.project_key) if isinstance(projects, dict) else None
+            if not isinstance(proj_entry, dict):
+                raw = {}
+            else:
+                raw_proj = proj_entry.get("mcpServers", {})
+                if not isinstance(raw_proj, dict):
+                    raise ConfigError(
+                        "Project-local 'mcpServers' must be an object keyed by server name."
+                    )
+                raw = raw_proj
+        else:
+            raw = _extract_servers_dict(data, cfg.config_format)
         cfg.servers = {name: _parse_server_entry(name, entry) for name, entry in raw.items()}
         profile = profile_for(cfg)
         if profile.toggle.mode == "exclude_list":

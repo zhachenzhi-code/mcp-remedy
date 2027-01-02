@@ -28,6 +28,7 @@ class SessionKey:
     context_fingerprint: str
     oauth_url_key: str = ""
     oauth_state_token: str = ""
+    scope: str = "global"
 
 
 def _uses_static_auth(spec, resolved: ResolvedLaunch) -> bool:
@@ -179,6 +180,7 @@ class SessionPool:
             resolved.context_fingerprint,
             oauth_url_key=oauth_url_key,
             oauth_state_token=oauth_state_tok,
+            scope=cfg.scope,
         )
         return key, resolved, env_snapshot, concrete_url
 
@@ -260,6 +262,7 @@ class SessionPool:
                 key.context_fingerprint,
                 oauth_url_key=key.oauth_url_key,
                 oauth_state_token=current_fp,
+                scope=key.scope,
             )
 
         while True:
@@ -558,7 +561,7 @@ class SessionPool:
         self.reap_idle()
         with self._lock:
             return [
-                {"config_path": k.config_path, **sess.summary()}
+                {"config_path": k.config_path, "scope": k.scope, **sess.summary()}
                 for k, sess in self._sessions.items()
             ]
 

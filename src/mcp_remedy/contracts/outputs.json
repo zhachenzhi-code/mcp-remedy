@@ -124,6 +124,9 @@
         },
         "host_trust_required": {
           "type": "boolean"
+        },
+        "project_local": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -801,6 +804,9 @@
           "type": "string"
         },
         "host_trust_required": {
+          "type": "boolean"
+        },
+        "project_local": {
           "type": "boolean"
         },
         "deep_checks": {

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .clients import profile_for
 from .models import ClientConfig, DiagnosticIssue, HandshakeResult, ServerSpec
 from .resolver import ResolvedLaunch, resolve_server_launch
 from .visibility import analyze_target_visibility
@@ -66,6 +67,13 @@ def _reason_texts(
             f"该 {cfg.client_name} 项目配置尚未确认宿主信任，已禁止自动探测、连接与修改。",
             f"Confirm project trust in {cfg.client_name}, or pass --file explicitly to inspect this file.",
             f"请在 {cfg.client_name} 中确认项目信任，或显式传入 --file 指定该配置文件。",
+        )
+    if code == "nested_project_read_only":
+        return (
+            f"{cfg.client_name} project-local servers inside {cfg.path.name} are inspected read-only.",
+            f"位于 {cfg.path.name} 内的 {cfg.client_name} 项目私有配置仅支持只读巡检与探测。",
+            "Manage project-local entries using the host client CLI (e.g. `claude mcp`).",
+            "请使用宿主客户端命令（例如 `claude mcp`）修改项目私有配置。",
         )
     if code == "undeclared_input":
         undeclared = resolved.undeclared_inputs() if resolved else []
@@ -181,8 +189,12 @@ def target_capability(
         if can_edit
         else (
             "host_trust_required"
-            if (not cfg.write_allowed or cfg.host_trust_required)
-            else ("invalid_config" if cfg.parse_error or not cfg.exists else "read_only")
+            if cfg.host_trust_required
+            else (
+                "nested_project_read_only"
+                if not cfg.write_allowed
+                else ("invalid_config" if cfg.parse_error or not cfg.exists else "read_only")
+            )
         )
     )
     r_en, r_zh, next_en, next_zh = _reason_texts(reason_code, cfg, spec, res)
@@ -804,9 +816,11 @@ def build_diagnoses(
             (issue.client_id, issue.path, issue.server_name), []
         ).append(issue)
 
-    probes_by_target: dict[tuple[str, str, str], HandshakeResult] = {}
+    probes_by_target: dict[tuple[str, str, str, str], HandshakeResult] = {}
+    probes_by_legacy_key: dict[tuple[str, str, str], HandshakeResult] = {}
     for p in probes:
-        probes_by_target[(p.client_id, p.config_path or "", p.server_name)] = p
+        probes_by_target[(p.client_id, p.config_path or "", p.scope, p.server_name)] = p
+        probes_by_legacy_key[(p.client_id, p.config_path or "", p.server_name)] = p
 
     # Pass 1: Compute authoritative post-policy static evaluation ONCE per target
     evals: dict[tuple[int, str], _StaticEvaluation] = {}
@@ -840,7 +854,9 @@ def build_diagnoses(
     # Pass 1b: Compute separated tool visibility & optional why_tool analysis per target
     vis_by_key: dict[tuple[int, str], tuple[dict[str, Any], dict[str, Any] | None]] = {}
     for (idx, name), ev in evals.items():
-        probe = probes_by_target.get((ev.cfg.client_id, str(ev.cfg.path), name))
+        probe = probes_by_target.get(
+            (ev.cfg.client_id, str(ev.cfg.path), ev.cfg.scope, name)
+        ) or probes_by_legacy_key.get((ev.cfg.client_id, str(ev.cfg.path), name))
         attempted = _probe_was_attempted(probe, ev.resolved)
         overlay = same_client_counts.get((ev.cfg.client_id, name), 0) > 1
         vis_by_key[(idx, name)] = analyze_target_visibility(
@@ -908,7 +924,9 @@ def build_diagnoses(
                 continue
             ev = evals[(idx, name)]
             res = ev.resolved
-            probe = probes_by_target.get((cfg.client_id, path_str, name))
+            probe = probes_by_target.get(
+                (cfg.client_id, path_str, cfg.scope, name)
+            ) or probes_by_legacy_key.get((cfg.client_id, path_str, name))
             attempted = _probe_was_attempted(probe, res)
             cands = list(cfg.candidate_clients or (cfg.client_id,))
 
@@ -1131,6 +1149,13 @@ def build_diagnoses(
                 unverified.append("Service process was not started; live connectivity is unknown.")
             if cfg.host_trust_required:
                 unverified.append(f"{cfg.client_name} host project trust state is unverified.")
+            cfg_profile = profile_for(cfg)
+            if (
+                cfg.scope == "workspace"
+                and cfg.project_key is None
+                and cfg_profile.workspace_approval_hint
+            ):
+                unverified.append(cfg_profile.workspace_approval_hint)
             if contrast:
                 unverified.append(
                     "Same server name across selected clients does not verify they run the same backend."

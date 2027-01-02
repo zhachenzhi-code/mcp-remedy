@@ -151,6 +151,7 @@ class ClientConfig:
     execution_allowed: bool = field(default=True, repr=False, compare=False)
     write_allowed: bool = field(default=True, repr=False, compare=False)
     declared_inputs: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
+    project_key: str | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -168,6 +169,8 @@ class ClientConfig:
             data["candidate_clients"] = list(self.candidate_clients)
         if self.host_trust_required:
             data["host_trust_required"] = True
+        if self.project_key is not None:
+            data["project_local"] = True
         return data
 
 

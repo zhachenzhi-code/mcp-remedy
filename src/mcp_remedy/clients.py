@@ -118,6 +118,7 @@ class ClientProfile:
     missing_env_becomes_empty: bool = False
     default_on_empty: bool = True
     workspace_trust_required: bool = False
+    workspace_approval_hint: str | None = None
     placeholders: frozenset[str] = VSCODE_VARIABLES
     injected_env: tuple[str, ...] = ()
     docs: str | None = None
@@ -218,6 +219,11 @@ PROFILES: dict[str, ClientProfile] = {
             # Per https://code.claude.com/docs/en/mcp#variables-set-to-an-empty-string,
             # explicit empty strings are preserved instead of falling back to defaults.
             default_on_empty=False,
+            workspace_approval_hint=(
+                "Project-scoped .mcp.json servers in Claude Code remain pending until approved "
+                "in the host (run 'claude' in this workspace to approve); a passing Remedy probe "
+                "does not confirm host approval."
+            ),
             placeholders=frozenset(),
             docs="https://code.claude.com/docs/en/mcp",
         ),
@@ -226,11 +232,17 @@ PROFILES: dict[str, ClientProfile] = {
             "Cursor",
             "json_mcp_servers",
             _none(
-                "Cursor keeps switches in its own state; use Settings > Tools & MCP.",
-                "community",
+                "Cursor stores per-project disable state in ~/.cursor/projects/.../mcp-disabled.json; "
+                "use 'cursor mcp disable/enable' or Settings > Tools & MCP.",
+                "documented",
             ),
             env_style="dollar_env",
             env_read_syntaxes=("dollar_env",),
+            workspace_approval_hint=(
+                "Project-scoped .cursor/mcp.json servers in Cursor require user approval "
+                "(or 'cursor mcp enable <name>') and may also be disabled in "
+                "~/.cursor/projects/.../mcp-disabled.json; a passing Remedy probe does not confirm host activation."
+            ),
             placeholders=CURSOR_VARIABLES,
             docs="https://docs.cursor.com/context/mcp",
         ),
@@ -291,6 +303,7 @@ PROFILES: dict[str, ClientProfile] = {
                 evidence="documented",
             ),
             env_read_syntaxes=("dollar_braced", "dollar_bare", "win_percent"),
+            workspace_trust_required=True,
             placeholders=frozenset(),
             docs="https://geminicli.com/docs/tools/mcp-server/",
             tool_filters=ToolFilterProfile(

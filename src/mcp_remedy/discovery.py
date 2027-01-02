@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from . import jsonc
 from .clients import PROFILES, ClientProfile, ProfileOverride, generic_profile
 from .models import ClientConfig, ConfigFormat
 from .parsers import load_client_config
@@ -131,9 +132,21 @@ def _workspace_paths(workspace: Path) -> dict[str, list[Path]]:
         "cursor": [workspace / ".cursor" / "mcp.json"],
         "vscode": [workspace / ".vscode" / "mcp.json"],
         "codex": [workspace / ".codex" / "config.toml"],
+        "gemini-cli": [workspace / ".gemini" / "settings.json"],
         "trae": [workspace / ".trae" / "mcp.json"],
         "kiro": [workspace / ".kiro" / "settings" / "mcp.json"],
     }
+
+
+def _same_workspace_path(raw_key: str, target_root: Path) -> bool:
+    """Match a Claude Code projects{} key against a resolved workspace root across slash/case forms."""
+    if not isinstance(raw_key, str) or not raw_key.strip():
+        return False
+    try:
+        cand = Path(raw_key).expanduser().resolve()
+    except OSError:
+        cand = Path(raw_key)
+    return os.path.normcase(str(cand)) == os.path.normcase(str(target_root))
 
 
 def get_primary_config_path(
@@ -226,9 +239,8 @@ def discover_configs(
 
     if workspace_only and workspace is None:
         raise ValueError("A directory is required for workspace-only discovery.")
-    global_map = (
-        {} if workspace_only else _default_global_paths(platform=platform, home=home, env=env)
-    )
+    all_global_map = _default_global_paths(platform=platform, home=home, env=env)
+    global_map = {} if workspace_only else all_global_map
     root = workspace.expanduser().resolve() if workspace else None
     if root and not root.is_dir():
         raise ValueError(f"Workspace directory not found: {root}")
@@ -237,6 +249,53 @@ def discover_configs(
     results: list[ClientConfig] = []
     seen_paths: set[str] = set()
     by_physical_path: dict[str, ClientConfig] = {}
+
+    def _add_claude_local_projects(claude_path: Path) -> None:
+        if root is None or not claude_path.is_file():
+            return
+        try:
+            data = jsonc.loads(claude_path.read_bytes().decode("utf-8-sig"))
+        except (ValueError, OSError, RecursionError, OverflowError):
+            return
+        if not isinstance(data, dict):
+            return
+        projects = data.get("projects")
+        if not isinstance(projects, dict):
+            return
+        desc = CLIENT_REGISTRY["claude-code"]
+        profile = (
+            overrides["claude-code"].apply(desc)
+            if overrides and "claude-code" in overrides
+            else desc
+        )
+        for proj_key, proj_val in projects.items():
+            if not _same_workspace_path(proj_key, root) or not isinstance(proj_val, dict):
+                continue
+            if "mcpServers" not in proj_val:
+                continue
+            raw_servers = proj_val["mcpServers"]
+            if isinstance(raw_servers, dict) and not raw_servers:
+                continue
+            dedup_key = f"claude-code:local:{os.path.normcase(str(claude_path))}:{proj_key}"
+            if dedup_key in seen_paths:
+                continue
+            seen_paths.add(dedup_key)
+            cfg = ClientConfig(
+                client_id="claude-code",
+                client_name=desc.client_name,
+                path=claude_path,
+                config_format=desc.config_format,
+                scope="workspace",
+                exists=True,
+                profile=profile,
+                candidate_clients=("claude-code",),
+                host_trust_required=False,
+                execution_allowed=True,
+                write_allowed=False,
+                project_key=proj_key,
+            )
+            load_client_config(cfg)
+            results.append(cfg)
 
     def _add(cid: str, path: Path, scope: Literal["global", "workspace"]) -> None:
         key = f"{cid}:{os.path.normcase(str(path))}"
@@ -306,6 +365,9 @@ def discover_configs(
             _add(cid, p, "global")
         for p in ws_map.get(cid, []):
             _add(cid, p, "workspace")
+        if cid == "claude-code" and root is not None:
+            for p in all_global_map.get("claude-code", []):
+                _add_claude_local_projects(p)
 
     return results
 
