@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2027-01-02
+
+### Added
+- **Gemini CLI project configuration discovery & trust gating**: Workspace discovery (`--workspace` / `--workspace-only`) now discovers `<workspace>/.gemini/settings.json` with `workspace_trust_required=True` (`MCP014`), matching Gemini CLI's folder-trust boundary (`trustedFolders.json`) while allowing explicit `--file` inspection and probing.
+- **Claude Code project-local scope discovery**: Workspace discovery now reads matching project-local entries from `~/.claude.json` (`projects["<workspace>"].mcpServers`) across Windows/POSIX slash and case variants (`project_local: true`, executable for live probes, read-only `write_allowed=False` so top-level writers never disturb unrelated projects in `~/.claude.json`, with scope-aware probe/session indexing across `explain.py`, `SessionPool`, and `Dashboard`).
+- **Workspace host-approval guidance**: Added explicit unverified host-approval notes for Claude Code (`.mcp.json` pending approval) and Cursor (`.cursor/mcp.json` user approval & `~/.cursor/projects/.../mcp-disabled.json` state) in `--explain` and `--why-tool` outputs without changing strict exit codes.
+- **Immutable-SHA CI release gate (`tools/release_gate.py`, `.github/workflows/release.yml`)**: Release publishing (both `release` events and explicit `workflow_dispatch` with `publish_to_pypi: true`) now requires a passing `ci.yml` run for the exact 40-char immutable `github.sha`, verifies tag / `pyproject.toml` / `__init__.py` / wheel `METADATA` / sdist `PKG-INFO` version parity, defaults manual `workflow_dispatch` to build-and-verify only (`publish_to_pypi: false`), reuses a single verified build artifact, and scopes least-privilege permissions per job while keeping PyPI Trusted Publishing.
+- **Real-client verification evidence**: Updated `docs/compatibility.md` with controlled real official host CLI verification records for Codex CLI, Claude Code (`2.1.358`), Gemini CLI (`0.74.1`), and Cursor CLI.
+
+### Fixed
+- **POSIX CI compatibility**: Specified explicit `platform="win32"` and `platform="linux"` assertions for Gemini CLI `%VAR%` syntax in `tests/test_v2_hardening.py` (already committed on `main` as `7180378`).
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
